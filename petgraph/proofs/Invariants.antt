@@ -1,0 +1,140 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.petgraph.crate.given use Graph-is_parametric-goal, algo-bfs-given, algo-dfs-given, algo-dijkstra-given, algo-has_path_connecting-given, algo-nones-given, algo-root-given, algo-connected_components-given, algo-toposort-given, impl-Graph-N-E-find_edge-given, impl-Graph-N-E-neighbors_directed-given, impl-Graph-N-E-edges_directed-given
+from Rattle.petgraph.specs use Placed, nones, AllReach, Covered, CoveredFrom, RelaxedAt, Witnessed, Done, DoneFrom, In, Marks, Nodes, count, last_edge, last_edge_below, neighbors, targets_below, newest_below, ends_below, ids_below
+from RattleGenerated.Prelude use List, ⊤, length, ℕ, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌-◌
+from native.List use get_elem?, get_or
+from std.Bool use false, true
+from std.Option use some
+from std.Bool use Bool
+from std.Logic use ◌⊎◌
+from native.List use length-map
+from Rattle.petgraph.crate.proofs.Lists use agree_map, kept_agree
+from std.Path use refl, sym, ◌∙◌
+
+pub Graph-is_parametric {𝓁} : Graph-is_parametric-goal {𝓁}
+Graph-is_parametric declarations N E ends N-read E-read model =
+    (λ it. record { lower = record { wired = kept_agree _ _ _ _ _ _ _ _
+        (length-map _ _ ∙ sym (length-map _ _)) (agree_map _ _ _ (λ x. (refl, refl))) it.lower.wired } },
+     λ it. record { lower = record { wired = kept_agree _ _ _ _ _ _ _ _
+        (length-map _ _ ∙ sym (length-map _ _)) (agree_map _ _ _ (λ x. (refl, refl))) it.lower.wired } })
+
+abbrev pub impl-Graph-N-E-neighbors_directed {𝓁} : (g : _) → impl-Graph-N-E-neighbors_directed-given {𝓁, _} g
+impl-Graph-N-E-neighbors_directed _ = record {
+  walk = λ now. (k : ℕ) × (k ≤ length now.self.now.1) × (now.p ≡ newest_below now.incoming now.a now.self.now.1 k)
+      × (now.out ++ ends_below now.incoming now.a now.self.now.1 k
+          ≡ ends_below now.incoming now.a now.self.now.1 (length now.self.now.1));
+  walk-measure = λ now. now.p;
+}
+
+abbrev pub impl-Graph-N-E-edges_directed {𝓁} : (g : _) → impl-Graph-N-E-edges_directed-given {𝓁, _} g
+impl-Graph-N-E-edges_directed _ = record {
+  walk = λ now. (k : ℕ) × (k ≤ length now.self.now.1) × (now.p ≡ newest_below now.incoming now.a now.self.now.1 k)
+      × (now.out ++ ids_below now.incoming now.a now.self.now.1 k
+          ≡ ids_below now.incoming now.a now.self.now.1 (length now.self.now.1));
+  walk-measure = λ now. now.p;
+}
+
+abbrev pub impl-Graph-N-E-find_edge {𝓁} : (g : _) → impl-Graph-N-E-find_edge-given {𝓁, _} g
+impl-Graph-N-E-find_edge _ = record {
+  walk = λ now. (k : ℕ) × (k ≤ length now.self.now.1) × (now.p ≡ newest_below false now.a now.self.now.1 k)
+      × (last_edge now.a now.b now.self.now.1 ≡ last_edge_below now.a now.b now.self.now.1 k);
+  walk-measure = λ now. now.p;
+}
+
+abbrev pub algo-bfs {𝓁} : (g : _) → algo-bfs-given {𝓁, _} g
+algo-bfs _ = record {
+  loop-head = λ now. (length now.seen ≡ now.n) × (now.n ≡ length now.g.now.0) × (now.head ≤ length now.order)
+      × (length now.order ≡ count now.seen) × (get_elem? now.order 0 ≡ some now.start)
+      × Marks now.seen now.order × AllReach now.n now.g.now.1 now.start now.order
+      × Done now.n now.g.now.1 now.seen now.order now.head;
+  loop-head-measure = λ now. now.n - now.head;
+  loop-p = λ now. (length now.seen ≡ now.n) × (now.n ≡ length now.g.now.0) × (now.head < length now.order)
+      × (length now.order ≡ count now.seen) × (get_elem? now.order 0 ≡ some now.start)
+      × (get_elem? now.order now.head ≡ some now.u)
+      × ((k : ℕ) × (k ≤ length now.g.now.1) × (now.p ≡ newest_below false now.u now.g.now.1 k)
+          × DoneFrom now.n now.g.now.1 now.seen now.u k)
+      × Marks now.seen now.order × AllReach now.n now.g.now.1 now.start now.order
+      × Done now.n now.g.now.1 now.seen now.order now.head;
+  loop-p-measure = λ now. now.p;
+}
+
+abbrev pub algo-dfs {𝓁} : (g : _) → algo-dfs-given {𝓁, _} g
+algo-dfs _ = record {
+  visit = λ now. (length now.seen ≡ now.n) × (now.n ≡ length now.g.now.0) × ⊤
+      × (length now.order ≡ count now.seen) × Marks now.seen now.order × AllReach now.n now.g.now.1 now.start now.order
+      × AllReach now.n now.g.now.1 now.start now.stack × Nodes now.n now.stack
+      × Covered now.n now.g.now.1 now.seen now.order now.stack (length now.order)
+      × ((get_or now.seen now.start false ≡ true) ⊎ In now.stack now.start);
+  visit-measure = λ now. (now.n - count now.seen) * (length now.g.1 + 1) + length now.stack;
+  edges = λ now. (length now.seen ≡ now.n) × (now.n ≡ length now.g.now.0) × ⊤
+      × (length now.order ≡ count now.seen) × Marks now.seen now.order × AllReach now.n now.g.now.1 now.start now.order
+      × AllReach now.n now.g.now.1 now.start now.stack × Nodes now.n now.stack
+      × Covered now.n now.g.now.1 now.seen now.order now.stack (length now.order - 1)
+      × ((get_or now.seen now.start false ≡ true) ⊎ In now.stack now.start)
+      × (get_elem? now.order (length now.order - 1) ≡ some now.u) × (0 < length now.order)
+      × ((k : ℕ) × (k ≤ length now.g.now.1) × (now.p ≡ newest_below false now.u now.g.now.1 k)
+          × CoveredFrom now.n now.g.now.1 now.seen now.stack now.u k
+          × (length now.stack + k ≤ length now.stack-initial + length now.g.now.1));
+  edges-measure = λ now. now.p;
+}
+
+abbrev pub algo-has_path_connecting {𝓁} : (g : _) → algo-has_path_connecting-given {𝓁, _} g
+algo-has_path_connecting _ = record {
+  loop-k = λ now. (now.k ≤ length now.order) × ((i : ℕ) → i < now.k → get_elem? now.order i ≢ some now.to);
+  loop-k-measure = λ now. length now.order - now.k;
+}
+
+abbrev pub algo-toposort {𝓁} : (g : _) → algo-toposort-given {𝓁, _} g
+algo-toposort _ = record {
+  roots = λ now. ⊤;
+  walk = λ now. ⊤;
+  reverse = λ now. ⊤;
+  succ = λ now. (k : ℕ) × (k ≤ length now.g.now.1) × (now.p ≡ newest_below false now.nx now.g.now.1 k);
+  pred = λ now. (k : ℕ) × (k ≤ length now.g.now.1) × (now.p ≡ newest_below true now.x now.g.now.1 k);
+  place = λ now. (now.len ≡ length now.finish) × (now.len ≡ now.n) × (length now.pos ≡ now.n)
+      × (length now.order ≡ now.k) × (now.k ≤ now.len) × Placed now.n now.order now.pos now.k;
+  starts = λ now. (length now.order ≡ now.n) × (length now.pos ≡ now.n) × Placed now.n now.order now.pos now.n
+      × (now.m ≡ length now.g.now.1);
+  check = λ now. (length now.order ≡ now.n) × (length now.pos ≡ now.n) × Placed now.n now.order now.pos now.n
+      × (now.m ≡ length now.g.now.1) × (now.n ≡ length now.g.now.0) × (now.e ≤ now.m)
+      × ((i s t w : ℕ) (x : _) → i < now.e → get_elem? now.g.now.1 i ≡ some (s, t, x)
+          → get_or now.pos s now.n < get_or now.pos t now.n);
+}
+
+abbrev pub algo-nones {𝓁} : algo-nones-given {𝓁, _}
+algo-nones = record {
+  fill = λ now. (now.list ≡ nones now.i) × (now.i ≤ now.n);
+  fill-measure = λ now. now.n - now.i;
+}
+
+abbrev pub algo-dijkstra {𝓁} : (g : _) → algo-dijkstra-given {𝓁, _} g
+algo-dijkstra _ = record {
+  rounds = λ now. (length now.dist ≡ now.n) × Witnessed now.n now.g.now.1 now.a now.dist
+      × (get_elem? now.dist now.a ≡ some (some 0)) × (length now.done ≡ now.n) × (now.m ≡ length now.g.now.1)
+      × (now.n ≡ length now.g.now.0);
+  out = λ now. (length now.dist ≡ now.n) × Witnessed now.n now.g.now.1 now.a now.dist
+      × (get_elem? now.dist now.a ≡ some (some 0))
+      × ((k : ℕ) × (k ≤ length now.g.now.1) × (now.p ≡ newest_below false now.v now.g.now.1 k))
+      × (length now.done ≡ now.n) × (now.m ≡ length now.g.now.1) × (now.n ≡ length now.g.now.0);
+  passes = λ now. (length now.dist ≡ now.n) × Witnessed now.n now.g.now.1 now.a now.dist
+      × (get_elem? now.dist now.a ≡ some (some 0));
+  pass = λ now. (length now.dist ≡ now.n) × Witnessed now.n now.g.now.1 now.a now.dist
+      × (get_elem? now.dist now.a ≡ some (some 0)) × (now.j ≤ now.m)
+      × (now.changed ≡ false → (now.dist ≡ now.dist-initial) × ((i : ℕ) → i < now.j → RelaxedAt now.n now.g.now.1 now.dist i));
+}
+
+abbrev pub algo-root {𝓁} : algo-root-given {𝓁, _}
+algo-root = record {
+  up = λ now. ⊤;
+}
+
+abbrev pub algo-connected_components {𝓁} : (g : _) → algo-connected_components-given {𝓁, _} g
+algo-connected_components _ = record {
+  fill = λ now. ⊤;
+  join = λ now. (now.m ≡ length now.g.now.1);
+}

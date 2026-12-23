@@ -1,0 +1,51 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The check of a topological order: where each node is, and that each edge goes forward.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.petgraph.crate.proofs.Search use split
+from Rattle.petgraph.specs use Placed, Topo
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from native.Bool use eqb, ltb
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub or_is : (l : List ℕ) (i d x : ℕ) → get_elem? l i ≡ some x → get_or l i d ≡ x
+or_is [] _ _ _ e = absurd (grind only e)
+or_is (y ∷ ys) zero d x e = grind only e
+or_is (y ∷ ys) (suc i) d x e = or_is ys i d x e
+
+pub place_step : (n k v : ℕ) (order pos : List ℕ) → length pos ≡ n → length order ≡ k → k < n → v < n
+    → get_or pos v n ≡ n → Placed n order pos k → Placed n (order ++ [ v ]) (set pos v k) (k + 1)
+place_step n k v order pos len_pos len_order k_n v_n unset placed i u below at = split (ltb i k)
+    (λ lt. let i_k : i < k = grind only lt in
+        let old : get_elem? order i ≡ some u = sym (at_front order [ v ] i (omega only (i_k, len_order))) ∙ at in
+        let was = placed i u i_k old in
+        let differs : v ≢ u = λ same. absurd (omega only (was.1, unset, i_k, k_n, ap (λ x. get_or pos x n) same)) in
+        (was.0, get_or-set-ne pos v u k n differs ∙ was.1))
+    (λ ge. let i_k : i ≡ k = grind only (ge, below) in
+        let last : get_elem? (order ++ [ v ]) i ≡ some v =
+            at_back order [ v ] i 0 (omega only (i_k, len_order)) ∙ refl in
+        let u_is : u ≡ v = grind only (at, last) in
+        let v_below : v < length pos = omega only (len_pos, v_n) in
+        ( subst (λ x. x < n) (sym u_is) v_n
+        , subst (λ x. get_or (set pos v k) x n ≡ i) (sym u_is) (get_or-set_same pos v k n v_below ∙ sym i_k) ))
+
+pub topo_of : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (order pos : List ℕ)
+    → length order ≡ n → Placed n order pos n
+    → ((i s t w : ℕ) (x : E) → i < length edges → get_elem? edges i ≡ some (s, t, x) → get_or pos s n < get_or pos t n)
+    → Topo n edges order
+topo_of n edges order pos len placed forward =
+    ( len
+    , (λ k v at. (placed k v (omega only (len, at_bound order k at)) at).0)
+    , (λ i j v at_i at_j.
+        let pi = placed i v (omega only (len, at_bound order i at_i)) at_i in
+        let pj = placed j v (omega only (len, at_bound order j at_j)) at_j in
+        sym pi.1 ∙ pj.1)
+    , (λ i j s t k w at_i at_j edge.
+        let pi = placed i s (omega only (len, at_bound order i at_i)) at_i in
+        let pj = placed j t (omega only (len, at_bound order j at_j)) at_j in
+        omega only (pi.1, pj.1, forward k s t 0 w (at_bound edges k edge) edge)) )

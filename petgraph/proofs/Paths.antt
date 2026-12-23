@@ -1,0 +1,95 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the shortest paths keep: each distance is the cost of a path, and once no edge lowers one, none is too long.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.petgraph.crate.proofs.Search use split
+from Rattle.petgraph.specs use Cost, RelaxedAt, Witnessed, next, start
+from native.List use get_elem?, length, length-replicate, replicate, set
+from native.Nat use min-eq_left, min-eq_right, min-le_left
+from RattleGenerated.Prelude use min
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The edge at `j`, from what `ends` and `weight_at` read.
+pub edge_full : {E : Type 0} (edges : List (ℕ × ℕ × E)) (j : ℕ) (r : ℕ × ℕ) (x : E) (o : Option (ℕ × ℕ × E))
+    → get_elem? edges j ≡ o → elim o [ | none ↦ ⊥ | some edge ↦ r ≡ (edge.0, edge.1) ]
+    → elim o [ | none ↦ ⊥ | some edge ↦ x ≡ edge.2 ] → get_elem? edges j ≡ some (r.0, r.1, x)
+edge_full _ _ _ _ none _ h _ = absurd h
+edge_full _ _ r x (some e) at h1 h2 =
+    let same : e ≡ (r.0, r.1, x) = grind only (h1, h2) in at ∙ ap some same
+
+pub cap_add : (c w : ℕ) → min (min c (2 ^ 64 - 1) + w) (2 ^ 64 - 1) ≡ min (c + w) (2 ^ 64 - 1)
+cap_add c w =
+    let cases : (c ≤ 2 ^ 64 - 1) ⊎ (2 ^ 64 - 1 < c) = omega in
+    elim cases [
+      | inl le ↦ ap (λ x. min (x + w) (2 ^ 64 - 1)) (min-eq_left le)
+      | inr gt ↦
+          let m1 : min c (2 ^ 64 - 1) ≡ 2 ^ 64 - 1 = min-eq_right (omega only gt) in
+          let m2 : min ((2 ^ 64 - 1) + w) (2 ^ 64 - 1) ≡ 2 ^ 64 - 1 = min-eq_right (omega) in
+          let m3 : min (c + w) (2 ^ 64 - 1) ≡ 2 ^ 64 - 1 = min-eq_right (omega only gt) in
+          ap (λ x. min (x + w) (2 ^ 64 - 1)) m1 ∙ m2 ∙ sym m3
+    ]
+
+pub witness_set : (n : ℕ) (edges : List (ℕ × ℕ × ℕ)) (a : ℕ) (dist : List (Option ℕ)) (s t w d j : ℕ)
+    → Witnessed n edges a dist → get_elem? dist s ≡ some (some d) → get_elem? edges j ≡ some (s, t, w) → t < n
+    → t < length dist → Witnessed n edges a (set dist t (some (min (d + w) (2 ^ 64 - 1))))
+witness_set n edges a dist s t w d j wit at_s edge t_n t_len v d2 at = split (eqb v t)
+    (λ yes. let v_is : v ≡ t = grind only yes in
+        let at2 : get_elem? (set dist t (some (min (d + w) (2 ^ 64 - 1)))) t ≡ some (some d2) =
+            subst (λ x. get_elem? (set dist t (some (min (d + w) (2 ^ 64 - 1)))) x ≡ some (some d2)) v_is at in
+        let d2_is : d2 ≡ min (d + w) (2 ^ 64 - 1) =
+            grind only (at2, at_set_same dist t (some (min (d + w) (2 ^ 64 - 1))) t_len) in
+        let found = wit s d at_s in
+        let c = found.0 in
+        let cost_eq : d2 ≡ min (c + w) (2 ^ 64 - 1) =
+            d2_is ∙ ap (λ x. min (x + w) (2 ^ 64 - 1)) found.2 ∙ cap_add c w in
+        subst (λ x. (c2 : ℕ) × Cost n edges a x c2 × (d2 ≡ min c2 (2 ^ 64 - 1))) (sym v_is)
+          (c + w, next found.1 j edge t_n, cost_eq))
+    (λ nope. let differs : v ≢ t = λ e. absurd (grind only (nope, e)) in
+        wit v d2 (sym (at_set_other dist t v (some (min (d + w) (2 ^ 64 - 1))) differs) ∙ at))
+
+pub start_kept : (dist : List (Option ℕ)) (a t : ℕ) (x : Option ℕ) → get_elem? dist a ≡ some (some 0)
+    → t ≢ a → get_elem? (set dist t x) a ≡ some (some 0)
+start_kept dist a t x at differs = at_set_other dist t a x (λ e. differs (sym e)) ∙ at
+
+pub rep_at : {A : Type 0} (n v : ℕ) (x y : A) → get_elem? (replicate n x) v ≡ some y → y ≡ x
+unfolding replicate
+rep_at zero _ _ _ at = absurd (grind only at)
+rep_at (suc n) zero x y at = grind only at
+rep_at (suc n) (suc v) x y at = rep_at n v x y at
+
+pub first_witness : (n : ℕ) (edges : List (ℕ × ℕ × ℕ)) (a : ℕ) → a < n
+    → Witnessed n edges a (set (replicate n none) a (some 0))
+first_witness n edges a below v d at = split (eqb v a)
+    (λ yes. let v_is : v ≡ a = grind only yes in
+        let nothing : Option ℕ = none in
+        let len : a < length (replicate n nothing) = grind only (below, length-replicate n nothing) in
+        let at2 : get_elem? (set (replicate n none) a (some 0)) a ≡ some (some d) =
+            subst (λ x. get_elem? (set (replicate n none) a (some 0)) x ≡ some (some d)) v_is at in
+        let d_is : d ≡ 0 = grind only (at2, at_set_same (replicate n none) a (some 0) len) in
+        subst (λ x. (c : ℕ) × Cost n edges a x c × (d ≡ min c (2 ^ 64 - 1))) (sym v_is)
+          (0, start, d_is ∙ sym (min-eq_left {n = 0} {m = 2 ^ 64 - 1} (omega))))
+    (λ nope. let differs : v ≢ a = λ e. absurd (grind only (nope, e)) in
+        let old : get_elem? (replicate n none) v ≡ some (some d) = sym (at_set_other (replicate n none) a v (some 0) differs) ∙ at in
+        absurd (grind only (rep_at n v none (some d) old)))
+
+-- Once each edge is relaxed, no path costs less than the distance.
+pub least_of : (n : ℕ) (edges : List (ℕ × ℕ × ℕ)) (a : ℕ) (dist : List (Option ℕ))
+    → get_elem? dist a ≡ some (some 0) → ((i : ℕ) → i < length edges → RelaxedAt n edges dist i)
+    → (v c : ℕ) → Cost n edges a v c → (d : ℕ) × (get_elem? dist v ≡ some (some d)) × (d ≤ c)
+least_of n edges a dist at_a relaxed _ _ start = (0, at_a, omega)
+least_of n edges a dist at_a relaxed v _ (next {u = u} {c = c} {w = w} cost j edge v_n) =
+    let before = least_of n edges a dist at_a relaxed u c cost in
+    let after = relaxed j (at_bound edges j edge) u v w before.0 edge v_n before.1 in
+    (after.0, after.1, omega only (after.2, before.2, min-le_left (before.0 + w) (2 ^ 64 - 1)))
+
+pub rep_snoc : {A : Type 0} (i : ℕ) (x : A) → replicate i x ++ [ x ] ≡ replicate (suc i) x
+unfolding replicate
+rep_snoc zero x = refl
+rep_snoc (suc i) x = ap (λ l. x ∷ l) (rep_snoc i x)

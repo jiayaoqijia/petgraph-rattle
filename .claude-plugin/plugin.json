@@ -1,0 +1,12 @@
+{
+  "name": "petgraph-rattle",
+  "version": "0.1.0",
+  "description": "Use petgraph-rattle, a proved directed graph for Rattle, with the Graph of the Rust crate petgraph and its searches: bfs, dfs, has_path_connecting, toposort and dijkstra.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/petgraph-rattle",
+  "repository": "https://github.com/jiayaoqijia/petgraph-rattle"
+}

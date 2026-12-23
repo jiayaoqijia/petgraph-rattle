@@ -1,0 +1,526 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Search
+pub mod Depth
+pub mod Paths
+pub mod Orders
+pub mod Lists
+pub mod Graph
+pub mod Walks
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.petgraph.crate.needs use algo-dfs-returns-clause-complete-goal,
+    algo-bfs-loop-p-init-goal, algo-bfs-ends-s-requires-goal, algo-bfs-after-p-requires-goal, algo-bfs-loop-p-smaller-goal,
+    algo-bfs-loop-head-preserved-goal, algo-bfs-loop-p-preserved-goal,
+    algo-dfs-edges-init-goal, algo-dfs-ends-s-requires-goal, algo-dfs-after-p-requires-goal, algo-dfs-edges-smaller-goal,
+    algo-dfs-edges-preserved-goal,
+    algo-dfs-visit-init-goal, algo-dfs-visit-preserved-goal, algo-dfs-visit-smaller-goal,
+    algo-has_path_connecting-returns-clause-none-goal,
+    algo-toposort-place-preserved-goal, algo-toposort-check-preserved-goal, algo-toposort-returns-clause-ok-goal,
+    algo-relax-returns-then-t-n-clause-unnamed-4-goal, algo-relax-returns-clause-unnamed-2-goal,
+    algo-relax-returns-clause-unnamed-3-goal, algo-dijkstra-rounds-init-goal, algo-dijkstra-returns-clause-least-goal,
+    algo-bfs-loop-head-init-goal, algo-bfs-loop-head-smaller-goal, algo-bfs-returns-clause-complete-goal,
+    impl-Graph-N-E-edge_endpoints-returns-then-e-len-goal, impl-Graph-N-E-edge_weight-returns-then-e-len-goal, impl-Graph-N-E-node_weight-returns-then-a-len-goal
+from Rattle.petgraph.crate.proofs.Depth use
+    close, dfs_complete, empty_marks, nodes_kept, one_node, pass_step, pop_smaller, push_step, reach_kept, shorter, shrinks,
+    skip_popped, visit_start
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_same
+from Rattle.petgraph.crate.proofs.Lists use covered_gap, done_gap, newest_le, walk_at, walk_edge
+from Rattle.petgraph.crate.proofs.Search use done_more
+from Rattle.petgraph.specs use end_of, newest_below
+from std.Bool use not
+from std.Option use none, some
+from Rattle.petgraph.crate.proofs.Orders use or_is, place_step, topo_of
+from Rattle.petgraph.crate.proofs.Paths use rep_snoc, edge_full, first_witness, least_of, start_kept, witness_set
+from Rattle.petgraph.crate.proofs.Search use split, count_le, count_none, count_set,
+    done_from_end, edge_of, first_count, first_done, first_marks, first_reach, head_below, mark_step, search_complete,
+    skip_step, targets_at, bit_is
+from RattleGenerated.Prelude use ◌⊎◌, ◌≢◌, ◌+◌, ◌*◌, ◌^◌, min, Option, eqb, ltb, inl, inr, Bool, List, None, Some, [], false, length, take, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use get_elem?, get_elem?-eq-none, get_or, length-append, length-replicate, length-set, replicate, set
+from Rattle.petgraph.specs use Topo, Cost, RelaxedAt, CoveredFrom, Done, DoneFrom, In, Reach, count, targets_below
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, rep_snoc)
+
+-- ---- Past the end
+
+pub impl-Graph-N-E-node_weight-returns-then-a-len {𝓁} : impl-Graph-N-E-node_weight-returns-then-a-len-goal {𝓁}
+impl-Graph-N-E-node_weight-returns-then-a-len generics known =
+    let none : get_elem? known.fields_of-self.nodes known.fields_of-a.field-0 ≡ None =
+        get_elem?-eq-none known.fields_of-self.nodes {n = known.fields_of-a.field-0}
+            (omega only (known.if-a-len.is, known.len.ensures.value)) in
+    grind (none, known.fields_of-self.is, known.fields_of-a.is)
+
+pub impl-Graph-N-E-edge_weight-returns-then-e-len {𝓁} : impl-Graph-N-E-edge_weight-returns-then-e-len-goal {𝓁}
+impl-Graph-N-E-edge_weight-returns-then-e-len generics known =
+    let none : get_elem? known.fields_of-self.edges known.fields_of-e.field-0 ≡ None =
+        get_elem?-eq-none known.fields_of-self.edges {n = known.fields_of-e.field-0}
+            (omega only (known.if-e-len.is, known.len.ensures.value)) in
+    grind (none, known.fields_of-self.is, known.fields_of-e.is)
+
+pub impl-Graph-N-E-edge_endpoints-returns-then-e-len {𝓁} : impl-Graph-N-E-edge_endpoints-returns-then-e-len-goal {𝓁}
+impl-Graph-N-E-edge_endpoints-returns-then-e-len generics known =
+    let none : get_elem? known.fields_of-self.edges known.fields_of-e.field-0 ≡ None =
+        get_elem?-eq-none known.fields_of-self.edges {n = known.fields_of-e.field-0}
+            (omega only (known.if-e-len.is, known.len.ensures.value)) in
+    grind (none, known.fields_of-self.is, known.fields_of-e.is)
+
+-- ---- neighbors
+
+-- ---- bfs
+
+pub algo-bfs-loop-head-init {𝓁} : algo-bfs-loop-head-init-goal {𝓁}
+algo-bfs-loop-head-init generics known =
+    let n = known.node_count-n.result in
+    let a = known.args.start in
+    let below : a < n = grind only (known.assert!if-index-n.is, known.assert!index.ensures.value) in
+    let seen_is : known.borrow-deref_mut.new ≡ set (replicate n false) a true =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.index.ensures.value,
+            known.vec!from_zero-seen-then-index-n.ensures.elements) in
+    let order_is : known.vec!from_array-order.result ≡ [ a ] = known.vec!from_array-order.ensures.value in
+    let len : length known.borrow-deref_mut.new ≡ n =
+        grind (seen_is, length-set (replicate n false) a true, length-replicate n false) in
+    rw (seen_is, order_is) (
+        grind (len, seen_is), known.node_count-n.ensures.value, omega, first_count n a below, refl,
+        first_marks n a below, first_reach n known.args.g.now.1 a,
+        first_done n known.args.g.now.1 (set (replicate n false) a true) [ a ])
+
+pub algo-bfs-loop-p-init {𝓁} : algo-bfs-loop-p-init-goal {𝓁}
+algo-bfs-loop-p-init generics known =
+    let inv = known.loop-head.invariant in
+    let at_head : get_elem? known.loop-head.order known.loop-head.head ≡ Some known.index-u.result =
+        grind (known.element-value-2.is, known.deref.ensures.value, known.index-u.ensures.value) in
+    let m = length known.args.g.now.1 in
+    ( inv.0, inv.1, grind only (known.loop-head-test.is, known.len.ensures.value), inv.3, inv.4, at_head,
+      (m, omega, known.head-p.ensures.value,
+       done_from_end known.node_count-n.result known.args.g.now.1 known.loop-head.seen known.index-u.result m (omega)),
+      inv.5, inv.6, inv.7 )
+
+pub algo-bfs-ends-s-requires {𝓁} : algo-bfs-ends-s-requires-goal {𝓁}
+algo-bfs-ends-s-requires generics known =
+    let w = known.loop-p.invariant.6 in
+    (walk_at false known.index-u.result known.args.g.now.1 w.0 known.loop-p.p known.j.result w.2 known.loop-p-test.is
+       known.j.is).1
+
+pub algo-bfs-after-p-requires {𝓁} : algo-bfs-after-p-requires-goal {𝓁}
+algo-bfs-after-p-requires generics known =
+    let w = known.loop-p.invariant.6 in
+    (walk_at false known.index-u.result known.args.g.now.1 w.0 known.loop-p.p known.j.result w.2 known.loop-p-test.is
+       known.j.is).1
+
+pub algo-bfs-loop-p-smaller {𝓁} : algo-bfs-loop-p-smaller-goal {𝓁}
+algo-bfs-loop-p-smaller generics known _ =
+    let edges = known.args.g.now.1 in
+    let jr = known.j.result in
+    let w = known.loop-p.invariant.6 in
+    let fe = walk_edge false known.index-u.result edges w.0 known.loop-p.p jr w.2 known.loop-p-test.is known.j.is in
+    let p2e : known.after-p.result ≡ newest_below false (end_of false fe.0) edges jr =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges jr ])
+          fe.1 known.after-p.ensures.value in
+    omega only (p2e, newest_le false (end_of false fe.0) edges jr, known.j.is, known.loop-p-test.is)
+
+pub algo-bfs-loop-head-preserved {𝓁} : algo-bfs-loop-head-preserved-goal {𝓁}
+algo-bfs-loop-head-preserved generics known =
+    let inv = known.loop-p.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let u = known.index-u.result in
+    let w = inv.6 in
+    let from = done_gap n edges known.loop-p.seen u w.0 0 w.3 (omega only (w.2, known.loop-p-test.is)) in
+    rw known.head.is (inv.0, inv.1, omega only (inv.2), inv.3, inv.4, inv.7, inv.8,
+      done_more n edges known.loop-p.seen known.loop-p.order known.loop-head.head u inv.5 inv.9 from)
+
+pub algo-bfs-loop-p-preserved {𝓁} : algo-bfs-loop-p-preserved-goal {𝓁}
+algo-bfs-loop-p-preserved generics known =
+    let inv = known.loop-p.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let jr = known.j.result in
+    let u = known.index-u.result in
+    let w = inv.6 in
+    let h = walk_at false u edges w.0 known.loop-p.p jr w.2 known.loop-p-test.is known.j.is in
+    let fe = walk_edge false u edges w.0 known.loop-p.p jr w.2 known.loop-p-test.is known.j.is in
+    let found = edge_of edges jr known.ends-s.result (get_elem? edges jr) refl known.ends-s.ensures.value in
+    let e = found.0 in
+    let from = done_gap n edges known.loop-p.seen u w.0 (suc jr) w.3 (omega only (w.2, known.loop-p-test.is, known.j.is)) in
+    let jb : jr ≤ length edges = omega only (h.1) in
+    let p2 : known.after-p.result ≡ newest_below false u edges jr =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges jr ])
+          fe.1 known.after-p.ensures.value ∙ ap (λ z. newest_below false z edges jr) fe.2 in
+    elim known.after-if-s-u.branch [
+      | inl way ↦
+          let t = known.ends-s.result.1 in
+          let off : get_or known.loop-p.seen t false ≡ false =
+              let at : get_elem? known.loop-p.seen t ≡ Some way.element-value-3.value =
+                  grind (way.element-value-3.is, way.deref-then-t-n.ensures.value) in
+              bit_is known.loop-p.seen t way.element-value-3.value at ∙ way.if-not-deref.is in
+          let seen_is : known.after-if-s-u.seen ≡ set known.loop-p.seen t true =
+              grind (way.seen-is, way.end-value-2, way.deref_mut-then-not-deref.ensures.before,
+                  way.deref_mut-then-not-deref.ensures.after) in
+          let order_is : known.after-if-s-u.order ≡ known.loop-p.order ++ [ t ] =
+              grind (way.order-is, way.push.ensures.value, way.new.ensures.value) in
+          let step = mark_step n edges known.args.start known.loop-p.seen known.loop-p.order known.loop-head.head u jr t e
+              inv.0 inv.2 inv.3 inv.4 inv.5 inv.7 inv.8 inv.9 from found.1
+              (sym found.2 ∙ way.if-s-u.is) (sym found.3) way.if-t-n.is off in
+          rw (seen_is, order_is) (step.0, inv.1, step.1, step.2, step.3, step.4, (jr, jb, p2, step.8), step.5, step.6, step.7)
+      | inr way ↦
+          let why : (e.0 ≢ u) ⊎ (n ≤ e.1) ⊎ (get_or known.loop-p.seen e.1 false ≡ true) = elim way.not-then-s-u.branch [
+            | inl w2 ↦ inl (λ same. w2.if-s-u.is (found.2 ∙ same))
+            | inr (inl w2) ↦ inr (inl (omega only (w2.if-t-n.is, found.3)))
+            | inr (inr w2) ↦
+                let t = known.ends-s.result.1 in
+                let at : get_elem? known.loop-p.seen t ≡ Some w2.element-value-3.value =
+                    grind (w2.element-value-3.is, w2.deref-then-t-n.ensures.value) in
+                let on : get_or known.loop-p.seen t false ≡ true =
+                    bit_is known.loop-p.seen t w2.element-value-3.value at ∙ w2.if-not-deref.is in
+                inr (inr (subst (λ x. get_or known.loop-p.seen x false ≡ true) found.3 on))
+          ] in
+          rw (way.seen-is, way.order-is)
+            (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, (jr, jb, p2, skip_step n edges known.loop-p.seen u jr e from found.1 why),
+             inv.7, inv.8, inv.9)
+    ]
+
+pub algo-bfs-loop-head-smaller {𝓁} : algo-bfs-loop-head-smaller-goal {𝓁}
+algo-bfs-loop-head-smaller generics known _ =
+    let inv = known.loop-head.invariant in
+    let below : known.loop-head.head < length known.loop-head.order =
+        grind only (known.loop-head-test.is, known.len.ensures.value) in
+    grind (head_below known.loop-head.seen known.loop-head.order known.loop-head.head known.node_count-n.result below
+        inv.3 inv.0, known.head.is)
+
+pub algo-bfs-returns-clause-complete {𝓁} : algo-bfs-returns-clause-complete-goal {𝓁}
+algo-bfs-returns-clause-complete generics known v r =
+    let inv = known.loop-head.invariant in
+    let all : known.loop-head.head ≡ length known.loop-head.order =
+        omega only (inv.2, known.loop-head-test.is, known.len.ensures.value) in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let done = subst (λ h. Done n edges known.loop-head.seen known.loop-head.order h) all inv.7 in
+    let r2 = subst (λ m. Reach m edges known.args.start v) (sym inv.1) r in
+    search_complete known.node_count-n.result known.args.g.now.1 known.args.start known.loop-head.seen
+        known.loop-head.order inv.4 inv.5 done v r2
+
+-- ---- dfs
+
+pub algo-dfs-visit-init {𝓁} : algo-dfs-visit-init-goal {𝓁}
+algo-dfs-visit-init generics known =
+    let n = known.node_count-n.result in
+    let a = known.args.start in
+    let below : a < n = grind only (known.assert!if-index-n.is, known.assert!index.ensures.value) in
+    let seen_is : known.vec!from_zero-seen-then-index-n.result ≡ replicate n false = grind (known.vec!from_zero-seen-then-index-n.ensures.elements) in
+    let order_is : known.new-order.result ≡ [] = known.new-order.ensures.value in
+    let stack_is : known.vec!from_array-stack.result ≡ [ a ] =
+        grind (known.vec!from_array-stack.ensures.value, known.vec!index.ensures.value) in
+    rw (seen_is, order_is, stack_is)
+      ( length-replicate n false, known.node_count-n.ensures.value, tt, sym (count_none n)
+      , empty_marks n, (λ k v at. absurd (grind only at)), first_reach n known.args.g.now.1 a, one_node n a below
+      , (λ k _ k_below _ _ _. absurd (omega only k_below)), inr (0, refl) )
+
+pub algo-dfs-edges-init {𝓁} : algo-dfs-edges-init-goal {𝓁}
+algo-dfs-edges-init generics known =
+    let inv = known.visit.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let u = known.in-Some.field-0 in
+    let st = known.visit.stack in
+    let last : get_elem? st (length st - 1) ≡ Some u = grind (known.pop.ensures.last, known.in-Some.is) in
+    let at : get_elem? known.visit.seen u ≡ Some known.element-value.value =
+        grind (known.element-value.is, known.deref.ensures.value) in
+    let off : get_or known.visit.seen u false ≡ false =
+        bit_is known.visit.seen u known.element-value.value at ∙ known.if-not-deref.is in
+    let seen_is : known.borrow-deref_mut.new ≡ set known.visit.seen u true =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after) in
+    let order_is : known.borrow-push.new ≡ known.visit.order ++ [ u ] =
+        grind (known.push.ensures.value, known.new.ensures.value) in
+    let r = visit_start n edges known.args.start known.visit.seen known.visit.order st u inv.0 inv.3 inv.4 inv.5 inv.6
+        inv.7 inv.8 inv.9 last off in
+    let m = length edges in
+    rw (seen_is, order_is, known.pop.ensures.rest)
+      (r.0, inv.1, inv.2, r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9,
+       (m, omega, known.head-p.ensures.value, r.10, omega))
+
+pub algo-dfs-ends-s-requires {𝓁} : algo-dfs-ends-s-requires-goal {𝓁}
+algo-dfs-ends-s-requires generics known =
+    let w = known.edges.invariant.12 in
+    (walk_at false known.in-Some.field-0 known.args.g.now.1 w.0 known.edges.p known.j.result w.2 known.edges-test.is
+       known.j.is).1
+
+pub algo-dfs-after-p-requires {𝓁} : algo-dfs-after-p-requires-goal {𝓁}
+algo-dfs-after-p-requires generics known =
+    let w = known.edges.invariant.12 in
+    (walk_at false known.in-Some.field-0 known.args.g.now.1 w.0 known.edges.p known.j.result w.2 known.edges-test.is
+       known.j.is).1
+
+pub algo-dfs-edges-smaller {𝓁} : algo-dfs-edges-smaller-goal {𝓁}
+algo-dfs-edges-smaller generics known _ =
+    let edges = known.args.g.now.1 in
+    let jr = known.j.result in
+    let w = known.edges.invariant.12 in
+    let fe = walk_edge false known.in-Some.field-0 edges w.0 known.edges.p jr w.2 known.edges-test.is known.j.is in
+    let p2e : known.after-p.result ≡ newest_below false (end_of false fe.0) edges jr =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges jr ])
+          fe.1 known.after-p.ensures.value in
+    omega only (p2e, newest_le false (end_of false fe.0) edges jr, known.j.is, known.edges-test.is)
+
+pub algo-dfs-edges-preserved {𝓁} : algo-dfs-edges-preserved-goal {𝓁}
+algo-dfs-edges-preserved generics known =
+    let inv = known.edges.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let u = known.in-Some.field-0 in
+    let jr = known.j.result in
+    let seen1 = known.borrow-deref_mut.new in
+    let order1 = known.borrow-push.new in
+    let w = inv.12 in
+    let h = walk_at false u edges w.0 known.edges.p jr w.2 known.edges-test.is known.j.is in
+    let fe = walk_edge false u edges w.0 known.edges.p jr w.2 known.edges-test.is known.j.is in
+    let found = edge_of edges jr known.ends-s.result (get_elem? edges jr) refl known.ends-s.ensures.value in
+    let from = covered_gap n edges seen1 known.edges.stack u w.0 (suc jr) w.3
+        (omega only (w.2, known.edges-test.is, known.j.is)) in
+    let jb : jr ≤ length edges = omega only (h.1) in
+    let p2 : known.after-p.result ≡ newest_below false u edges jr =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges jr ])
+          fe.1 known.after-p.ensures.value ∙ ap (λ z. newest_below false z edges jr) fe.2 in
+    elim known.after-if-s-u.branch [
+      | inl way ↦
+          let t = known.ends-s.result.1 in
+          let reach_u = inv.5 (length order1 - 1) u inv.10 in
+          let pushed = push_step n edges known.args.start seen1 order1 known.edges.stack (length order1 - 1) u jr t found.0
+              reach_u inv.6 inv.7 inv.8 inv.9 from found.1 (sym found.2 ∙ way.if-s-u.is) (sym found.3) way.if-t-n.is in
+          rw (way.stack-is, way.push-then-not-deref.ensures.value)
+            ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, pushed.0, pushed.1, pushed.2, pushed.3, inv.10, inv.11,
+              (jr, jb, p2, pushed.4, omega only (w.4, h.0, length-append known.edges.stack [ t ])) )
+      | inr way ↦
+          let e = found.0 in
+          let why : (e.0 ≢ u) ⊎ (n ≤ e.1) ⊎ (get_or seen1 e.1 false ≡ true) = elim way.not-then-s-u.branch [
+            | inl w2 ↦ inl (λ same. w2.if-s-u.is (found.2 ∙ same))
+            | inr (inl w2) ↦ inr (inl (omega only (w2.if-t-n.is, found.3)))
+            | inr (inr w2) ↦
+                let t = known.ends-s.result.1 in
+                let at : get_elem? seen1 t ≡ Some w2.element-value-3.value =
+                    grind (w2.element-value-3.is, w2.deref-then-t-n.ensures.value) in
+                let on : get_or seen1 t false ≡ true = bit_is seen1 t w2.element-value-3.value at ∙ w2.if-not-deref-then-t-n.is in
+                inr (inr (subst (λ x. get_or seen1 x false ≡ true) found.3 on))
+          ] in
+          rw way.stack-is
+            ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8, inv.9, inv.10, inv.11,
+              (jr, jb, p2, pass_step n edges seen1 known.edges.stack u jr e from found.1 why, omega only (w.4, h.0)) )
+    ]
+
+pub algo-dfs-visit-preserved {𝓁} : algo-dfs-visit-preserved-goal {𝓁}
+algo-dfs-visit-preserved generics known =
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let u = known.in-Some.field-0 in
+    let st = known.visit.stack in
+    let last : get_elem? st (length st - 1) ≡ Some u = grind (known.pop.ensures.last, known.in-Some.is) in
+    elim known.if-not-deref.branch [
+      | inl way ↦
+          let inv = way.edges.invariant in
+          let w = inv.12 in
+          let from0 = covered_gap n edges way.borrow-deref_mut.new way.edges.stack u w.0 0 w.3
+              (omega only (w.2, way.edges-test.is)) in
+          let covered = close n edges way.borrow-deref_mut.new way.borrow-push.new way.edges.stack u inv.11 inv.10 inv.8 from0 in
+          rw (way.seen-is, way.order-is, way.stack-is) (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, covered, inv.9)
+      | inr way ↦
+          let inv = known.visit.invariant in
+          let at : get_elem? known.visit.seen u ≡ Some known.element-value.value =
+              grind (known.element-value.is, known.deref.ensures.value) in
+          let on : get_or known.visit.seen u false ≡ true = bit_is known.visit.seen u known.element-value.value at ∙ way.if-not-deref.is in
+          let kept_ = skip_popped n edges known.args.start known.visit.seen known.visit.order st u last on inv.8 inv.9 in
+          rw (way.seen-is, way.order-is, way.stack-is, known.pop.ensures.rest)
+            ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, reach_kept n edges known.args.start st inv.6, nodes_kept n st inv.7
+            , kept_.0, kept_.1 )
+    ]
+
+pub algo-dfs-visit-smaller {𝓁} : algo-dfs-visit-smaller-goal {𝓁}
+algo-dfs-visit-smaller generics known _ =
+    let inv = known.visit.invariant in
+    let n = known.node_count-n.result in
+    let m = length known.args.g.now.1 in
+    let u = known.in-Some.field-0 in
+    let st = known.visit.stack in
+    let last : get_elem? st (length st - 1) ≡ Some u = grind (known.pop.ensures.last, known.in-Some.is) in
+    let sh = shorter st u last in
+    let popped_len : length known.borrow-pop.new ≡ length st - 1 = ap length known.pop.ensures.rest ∙ sh.1 in
+    let at : get_elem? known.visit.seen u ≡ Some known.element-value.value =
+        grind (known.element-value.is, known.deref.ensures.value) in
+    elim known.if-not-deref.branch [
+      | inl way ↦
+          let inv2 = way.edges.invariant in
+          let off : get_or known.visit.seen u false ≡ false =
+              bit_is known.visit.seen u known.element-value.value at ∙ way.if-not-deref.is in
+          let u_below : u < length known.visit.seen = omega only (inv.0, inv.7 (length st - 1) u last) in
+          let seen_is : way.borrow-deref_mut.new ≡ set known.visit.seen u true =
+              grind (way.end-value, way.deref_mut.ensures.before, way.deref_mut.ensures.after) in
+          let c1 : count way.borrow-deref_mut.new ≡ suc (count known.visit.seen) =
+              ap count seen_is ∙ count_set known.visit.seen u off u_below in
+          let le : suc (count known.visit.seen) ≤ n = omega only (c1, inv2.0, count_le way.borrow-deref_mut.new) in
+          let small : length way.edges.stack ≤ (length st - 1) + m = omega only (inv2.12.4, popped_len) in
+          rw (way.seen-is, way.stack-is, c1) (shrinks n (count known.visit.seen) m (length way.edges.stack) (length st) le small sh.0)
+      | inr way ↦
+          rw (way.seen-is, way.stack-is, popped_len) (pop_smaller ((n - count known.visit.seen) * (m + 1)) (length st) sh.0)
+    ]
+
+pub algo-dfs-returns-clause-complete {𝓁} : algo-dfs-returns-clause-complete-goal {𝓁}
+algo-dfs-returns-clause-complete generics known =
+    let inv = known.visit.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let empty : length known.visit.stack ≡ 0 = grind (known.pop.ensures.some, known.in-None.is) in
+    subst (λ x. (v : ℕ) → Reach x edges known.args.start v → In known.visit.order v) inv.1
+        (dfs_complete n edges known.args.start known.visit.seen known.visit.order known.visit.stack empty inv.4 inv.8 inv.9)
+
+pub algo-has_path_connecting-returns-clause-none {𝓁} : algo-has_path_connecting-returns-clause-none-goal {𝓁}
+algo-has_path_connecting-returns-clause-none generics known _ r =
+    let found = known.dfs-order.ensures.complete known.args.to r in
+    let below : found.0 < length known.dfs-order.result = at_bound known.dfs-order.result found.0 found.1 in
+    known.loop-k.invariant.1 found.0 (omega only (below, known.loop-k-test.is, known.len.ensures.value)) found.1
+
+-- ---- relax and dijkstra
+
+pub algo-relax-returns-then-t-n-clause-unnamed-4 {𝓁} : algo-relax-returns-then-t-n-clause-unnamed-4-goal {𝓁}
+algo-relax-returns-then-t-n-clause-unnamed-4 generics known _ =
+    let edges = known.args.g.now.1 in
+    let found = edge_of edges known.args.j known.ends-s.result (get_elem? edges known.args.j) refl known.ends-s.ensures.value in
+    ( known.end-dist
+    , λ s t w d edge t_n at_s.
+        let same : found.0 ≡ (s, t, w) = grind only (found.1, edge) in
+        let s_below : s < length known.args.dist.old = at_bound known.args.dist.old s at_s in
+        elim known.after-if-s-n-2.branch [
+          | inl way ↦ absurd (omega only (way.if-s-n.is, known.len-n.ensures.value, found.2, ap (λ x. x.0) same, s_below))
+          | inr way ↦ absurd (omega only (way.if-t-n.is, known.len-n.ensures.value, found.3, ap (λ x. x.1) same, t_n,
+              known.requires.unnamed-2))
+        ] )
+
+pub algo-relax-returns-clause-unnamed-2 {𝓁} : algo-relax-returns-clause-unnamed-2-goal {𝓁}
+algo-relax-returns-clause-unnamed-2 generics known =
+    let edges = known.args.g.now.1 in
+    let old = known.args.dist.old in
+    let s = known.ends-s.result.0 in
+    let t = known.ends-s.result.1 in
+    let d = known.in-Some.field-0 in
+    let w = known.weight_at.result.now in
+    let edge : get_elem? edges known.args.j ≡ Some (s, t, w) =
+        edge_full edges known.args.j known.ends-s.result w (get_elem? edges known.args.j) refl known.ends-s.ensures.value
+            known.weight_at.ensures.value in
+    let at_s : get_elem? old s ≡ Some (Some d) = grind (known.element-value.is, known.deref.ensures.value, known.in-Some.is) in
+    let t_len : t < length old = omega only (known.if-t-n.is, known.len-n.ensures.value) in
+    let t_n : t < length known.args.g.now.0 = omega only (t_len, known.requires.unnamed-2) in
+    let new_is : known.args.dist.new ≡ set old t (Some (min (d + w) (2 ^ 64 - 1))) =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.add_capped-nd.ensures.value) in
+    rw new_is (witness_set (length known.args.g.now.0) edges known.args.start old s t w d known.args.j
+        known.requires.unnamed-3 at_s edge t_n t_len)
+
+pub algo-relax-returns-clause-unnamed-3 {𝓁} : algo-relax-returns-clause-unnamed-3-goal {𝓁}
+algo-relax-returns-clause-unnamed-3 generics known =
+    let old = known.args.dist.old in
+    let a = known.args.start in
+    let t = known.ends-s.result.1 in
+    let new_is : known.args.dist.new ≡ set old t (Some known.add_capped-nd.result) =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after) in
+    split (eqb t a)
+      (λ same. let t_is : t ≡ a = grind only same in
+          let at_t : get_elem? old t ≡ Some known.element-value-2.value = grind (known.element-value-2.is, known.deref-2.ensures.value) in
+          let zero_t : known.element-value-2.value ≡ Some 0 = grind only (at_t, t_is, known.requires.unnamed-4) in
+          elim known.match-deref-2.branch [
+            | inl way ↦ absurd (grind only (zero_t, way.in-None-deref.is))
+            | inr way ↦ absurd (grind (zero_t, way.in-Some-deref.is, way.better.is, way.better-is, known.if-not-better.is))
+          ])
+      (λ other. let differs : t ≢ a = λ e. absurd (grind only (other, e)) in
+          rw new_is (start_kept old a t (Some known.add_capped-nd.result) known.requires.unnamed-4 differs))
+
+pub algo-dijkstra-rounds-init {𝓁} : algo-dijkstra-rounds-init-goal {𝓁}
+algo-dijkstra-rounds-init generics known =
+    let n = known.node_count-n.result in
+    let a = known.index-a.result in
+    let below : a < n = grind (known.assert!if-index-n.is, known.assert!index.ensures.value, known.index-a.ensures.value) in
+    let nothing : Option ℕ = None in
+    let made : known.nones-dist.result ≡ replicate n nothing = known.nones-dist.ensures.value in
+    let old_is : known.deref_mut.result.old ≡ replicate n nothing = grind (made, known.deref_mut.ensures.before) in
+    let new_is : known.deref_mut.result.new ≡ set (replicate n nothing) a (Some 0) = grind (old_is, known.end-value) in
+    let dist_is : known.borrow-deref_mut.new ≡ set (replicate n nothing) a (Some 0) =
+        grind (new_is, known.deref_mut.ensures.after) in
+    let len : a < length (replicate n nothing) = grind only (below, length-replicate n nothing) in
+    rw dist_is
+      ( grind (length-set (replicate n nothing) a (Some 0), length-replicate n nothing)
+      , first_witness n known.args.g.now.1 a below
+      , at_set_same (replicate n nothing) a (Some 0) len
+      , known.vec!from_zero-done.ensures.len, known.edge_count-m.ensures.value, known.node_count-n.ensures.value )
+
+pub algo-dijkstra-returns-clause-least {𝓁} : algo-dijkstra-returns-clause-least-goal {𝓁}
+algo-dijkstra-returns-clause-least generics known =
+    let inv = known.pass.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let done = (inv.4 known.if-not-changed.is).1 in
+    let all : (i : ℕ) → i < length edges → RelaxedAt n edges known.pass.dist i =
+        λ i below. done i (omega only (below, known.pass-test.is, known.edge_count-m.ensures.value)) in
+    let at_a : get_elem? known.pass.dist known.args.start ≡ Some (Some 0) =
+        subst (λ x. get_elem? known.pass.dist x ≡ Some (Some 0)) known.index-a.ensures.value inv.2 in
+    let least = least_of n edges known.args.start known.pass.dist at_a all in
+    subst (λ x. (v c : ℕ) → Cost x edges known.args.start v c → (d : ℕ) × (get_elem? known.pass.dist v ≡ Some (Some d)) × (d ≤ c))
+        known.node_count-n.ensures.value least
+
+-- ---- toposort
+
+pub algo-toposort-place-preserved {𝓁} : algo-toposort-place-preserved-goal {𝓁}
+algo-toposort-place-preserved generics known =
+    let inv = known.place.invariant in
+    let n = known.node_count-n.result in
+    let k = known.place.k in
+    let v = known.element-value.value in
+    let pos = known.place.pos in
+    let order = known.place.order in
+    let pos_is : known.borrow-deref_mut.new ≡ set pos v k =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after) in
+    let order_is : known.borrow-push-2.new ≡ order ++ [ v ] = grind (known.push-2.ensures.value, known.new-2.ensures.value) in
+    let unset : get_or pos v n ≡ n =
+        or_is pos v n known.element-value-2.value (grind (known.element-value-2.is, known.deref-2.ensures.value))
+        ∙ known.if-deref-n.is in
+    let k_n : k < n = omega only (known.place-test.is, inv.1) in
+    let k_is : known.k.result ≡ k + 1 = known.k.is in
+    rw (pos_is, order_is, k_is)
+      ( inv.0, inv.1, length-set pos v k ∙ inv.2, grind only (length-append order [ v ], inv.3)
+      , omega only (known.place-test.is), place_step n k v order pos inv.2 inv.3 k_n known.if-v-n.is unset inv.5 )
+
+pub algo-toposort-check-preserved {𝓁} : algo-toposort-check-preserved-goal {𝓁}
+algo-toposort-check-preserved generics known =
+    let inv = known.check.invariant in
+    let pos = known.place.pos in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let e = known.check.e in
+    let r = known.ends-s-2.result in
+    let found = edge_of edges e r (get_elem? edges e) refl known.ends-s-2.ensures.value in
+    let ps : get_or pos r.0 n ≡ known.element-value.value =
+        or_is pos r.0 n known.element-value.value (grind (known.element-value.is, known.deref-3.ensures.value)) in
+    let pt : get_or pos r.1 n ≡ known.element-value-2.value =
+        or_is pos r.1 n known.element-value-2.value (grind (known.element-value-2.is, known.deref-4.ensures.value)) in
+    ( inv.0, inv.1, inv.2, inv.3, inv.4, omega only (known.check-test.is, known.e.is, inv.3)
+    , λ i s t w x below at. split (ltb i e)
+        (λ lt. inv.6 i s t w x (grind only lt) at)
+        (λ ge. let ge2 : e ≤ i = grind only ge in let i_is : i ≡ e = omega only (ge2, below, known.e.is) in
+            let at_e : get_elem? edges e ≡ Some (s, t, x) = subst (λ y. get_elem? edges y ≡ Some (s, t, x)) i_is at in
+            let same : found.0 ≡ (s, t, x) = grind only (found.1, at_e) in
+            let s_is : s ≡ r.0 = sym (found.2 ∙ ap (λ y. y.0) same) in
+            let t_is : t ≡ r.1 = sym (found.3 ∙ ap (λ y. y.1) same) in
+            rw (s_is, t_is) (omega only (ps, pt, known.if-deref-deref.is))) )
+
+pub algo-toposort-returns-clause-ok {𝓁} : algo-toposort-returns-clause-ok-goal {𝓁}
+algo-toposort-returns-clause-ok generics known order same =
+    let inv = known.check.invariant in
+    let n = known.node_count-n.result in
+    let edges = known.args.g.now.1 in
+    let order_is : order ≡ known.place.order = grind only same in
+    let forward : (i s t w : ℕ) (x : _) → i < length edges → get_elem? edges i ≡ Some (s, t, x)
+            → get_or known.place.pos s n < get_or known.place.pos t n =
+        λ i s t w x below at. inv.6 i s t w x (omega only (below, inv.3, known.check-test.is)) at in
+    let topo = topo_of n edges known.place.order known.place.pos inv.0 inv.2 forward in
+    subst (λ y. Topo y edges order) known.node_count-n.ensures.value (subst (λ o. Topo n edges o) (sym order_is) topo)

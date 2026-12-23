@@ -1,0 +1,234 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a depth-first search keeps: the marks, the order, and a stack of nodes still to visit. Each edge from a node
+-- in the order goes to a marked node or to one on the stack.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take
+from Rattle.petgraph.crate.proofs.Search use at_more, count_set, in_last, in_more, none_marked, reach_marked, split, stays
+from Rattle.petgraph.specs use AllReach, Covered, CoveredFrom, Edge, In, Marks, Nodes, Reach, count, step
+from native.List use get_elem?, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length, length-append,
+    length-set, length-take_of_le, replicate, set, take
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Taking the last node off the stack
+
+pub popped : (stack : List ℕ) (u t : ℕ) → get_elem? stack (length stack - 1) ≡ some u
+    → In stack t → In (take (length stack - 1) stack) t ⊎ (t ≡ u)
+popped stack u t last (k, at) = split (ltb k (length stack - 1))
+    (λ lt. let below : k < length stack - 1 = grind only lt in
+        inl (k, at_take stack (length stack - 1) k below ∙ at))
+    (λ ge. let ge2 : length stack - 1 ≤ k = grind only ge in
+        let k_is : k ≡ length stack - 1 = omega only (ge2, at_bound stack k at) in
+        let at2 : get_elem? stack (length stack - 1) ≡ some t = subst (λ x. get_elem? stack x ≡ some t) k_is at in
+        inr (grind only (at2, last)))
+
+pub kept : (stack : List ℕ) (t : ℕ) → In (take (length stack - 1) stack) t → In stack t
+kept stack t (k, at) =
+    let short : length (take (length stack - 1) stack) ≡ length stack - 1 =
+        length-take_of_le (length stack - 1) stack (omega) in
+    let below : k < length stack - 1 = grind only (at_bound (take (length stack - 1) stack) k at, short) in
+    (k, sym (at_take stack (length stack - 1) k below) ∙ at)
+
+pub shorter : (stack : List ℕ) (u : ℕ) → get_elem? stack (length stack - 1) ≡ some u
+    → (0 < length stack) × (length (take (length stack - 1) stack) ≡ length stack - 1)
+shorter stack u last =
+    ( omega only (at_bound stack (length stack - 1) last)
+    , length-take_of_le (length stack - 1) stack (omega) )
+
+pub reach_kept : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (stack : List ℕ)
+    → AllReach n edges a stack → AllReach n edges a (take (length stack - 1) stack)
+reach_kept n edges a stack reach k v at = let (k2, at2) = kept stack v (k, at) in reach k2 v at2
+
+pub nodes_kept : (n : ℕ) (stack : List ℕ) → Nodes n stack → Nodes n (take (length stack - 1) stack)
+nodes_kept n stack nodes k v at = let (k2, at2) = kept stack v (k, at) in nodes k2 v at2
+
+-- ---- Visiting the node taken off
+
+pub marks_more : (seen : List Bool) (order : List ℕ) (u : ℕ) → u < length seen → Marks seen order
+    → Marks (set seen u true) (order ++ [ u ])
+marks_more seen order u below marks =
+    ( λ v on. split (eqb u v)
+        (λ yes. let same : u ≡ v = grind only yes in subst (λ x. In (order ++ [ u ]) x) same (in_last order u))
+        (λ nope. let differs : u ≢ v = λ eq. absurd (grind only (nope, eq)) in
+            in_more order u v (marks.0 v (sym (get_or-set-ne seen u v true false differs) ∙ on)))
+    , λ k v at. elim (at_more order u k v at) [
+        | inl old ↦ stays seen u v (marks.1 k v old)
+        | inr is_u ↦ subst (λ x. get_or (set seen u true) x false ≡ true) (sym is_u) (get_or-set_same seen u true false below)
+      ] )
+
+-- After the pop, what the stack had is marked or on the shorter stack.
+pub moved : (seen : List Bool) (stack : List ℕ) (u t : ℕ) → u < length seen
+    → get_elem? stack (length stack - 1) ≡ some u
+    → (get_or seen t false ≡ true) ⊎ In stack t
+    → (get_or (set seen u true) t false ≡ true) ⊎ In (take (length stack - 1) stack) t
+moved seen stack u t below last was = elim was [
+    | inl on ↦ inl (stays seen u t on)
+    | inr inside ↦ elim (popped stack u t last inside) [
+        | inl still ↦ inr still
+        | inr is_u ↦ inl (subst (λ x. get_or (set seen u true) x false ≡ true) (sym is_u)
+            (get_or-set_same seen u true false below))
+      ]
+  ]
+
+pub visit_start : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order stack : List ℕ)
+    (u : ℕ)
+    → length seen ≡ n → length order ≡ count seen → Marks seen order → AllReach n edges a order
+    → AllReach n edges a stack → Nodes n stack → Covered n edges seen order stack (length order)
+    → (get_or seen a false ≡ true) ⊎ In stack a
+    → get_elem? stack (length stack - 1) ≡ some u → get_or seen u false ≡ false
+    → (length (set seen u true) ≡ n) × (length (order ++ [ u ]) ≡ count (set seen u true))
+      × Marks (set seen u true) (order ++ [ u ]) × AllReach n edges a (order ++ [ u ])
+      × AllReach n edges a (take (length stack - 1) stack) × Nodes n (take (length stack - 1) stack)
+      × Covered n edges (set seen u true) (order ++ [ u ]) (take (length stack - 1) stack) (length (order ++ [ u ]) - 1)
+      × ((get_or (set seen u true) a false ≡ true) ⊎ In (take (length stack - 1) stack) a)
+      × (get_elem? (order ++ [ u ]) (length (order ++ [ u ]) - 1) ≡ some u) × (0 < length (order ++ [ u ]))
+      × CoveredFrom n edges (set seen u true) (take (length stack - 1) stack) u (length edges)
+visit_start n edges a seen order stack u len counted marks reach_order reach_stack nodes covered start last off =
+    let u_below : u < n = nodes (length stack - 1) u last in
+    let below : u < length seen = omega only (len, u_below) in
+    let longer : length (order ++ [ u ]) ≡ length order + 1 = grind only (length-append order [ u ]) in
+    let last_is : length (order ++ [ u ]) - 1 ≡ length order = omega only longer in
+    ( length-set seen u true ∙ len
+    , grind only (counted, count_set seen u off below, length-append order [ u ])
+    , marks_more seen order u below marks
+    , ( λ k v at. elim (at_more order u k v at) [
+          | inl old ↦ reach_order k v old
+          | inr is_u ↦ subst (λ x. Reach n edges a x) (sym is_u) (reach_stack (length stack - 1) u last)
+        ] )
+    , reach_kept n edges a stack reach_stack
+    , nodes_kept n stack nodes
+    , ( λ k v k_below at t arrow.
+          let k_old : k < length order = omega only (k_below, longer) in
+          let old : get_elem? order k ≡ some v = sym (at_front order [ u ] k k_old) ∙ at in
+          moved seen stack u t below last (covered k v k_old old t arrow) )
+    , moved seen stack u a below last start
+    , subst (λ x. get_elem? (order ++ [ u ]) x ≡ some u) (sym last_is)
+        (at_back order [ u ] (length order) 0 (omega) ∙ refl)
+    , omega only longer
+    , λ i _ _ from at _. absurd (grind only (at, get_elem?-eq-none edges {n = i} (omega only from))) )
+
+-- ---- One edge
+
+pub push_step : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order stack : List ℕ)
+    (h u j t : ℕ) (e : ℕ × ℕ × E)
+    → Reach n edges a u → AllReach n edges a stack → Nodes n stack → Covered n edges seen order stack h
+    → (get_or seen a false ≡ true) ⊎ In stack a → CoveredFrom n edges seen stack u (suc j)
+    → get_elem? edges j ≡ some e → e.0 ≡ u → e.1 ≡ t → t < n
+    → AllReach n edges a (stack ++ [ t ]) × Nodes n (stack ++ [ t ]) × Covered n edges seen order (stack ++ [ t ]) h
+      × ((get_or seen a false ≡ true) ⊎ In (stack ++ [ t ]) a) × CoveredFrom n edges seen (stack ++ [ t ]) u j
+push_step n edges a seen order stack h u j t e reach_u reach nodes covered start from edge source target inside =
+    let edge_is : get_elem? edges j ≡ some (u, t, e.2) = grind only (edge, source, target) in
+    let widen : (v : ℕ) → (get_or seen v false ≡ true) ⊎ In stack v → (get_or seen v false ≡ true) ⊎ In (stack ++ [ t ]) v =
+        λ v was. elim was [
+          | inl on ↦ inl on
+          | inr old ↦ inr (in_more stack t v old)
+        ] in
+    ( ( λ k v at. elim (at_more stack t k v at) [
+          | inl old ↦ reach k v old
+          | inr is_t ↦ subst (λ x. Reach n edges a x) (sym is_t) (step reach_u (j, e.2, edge_is, inside))
+        ] )
+    , ( λ k v at. elim (at_more stack t k v at) [
+          | inl old ↦ nodes k v old
+          | inr is_t ↦ subst (λ x. x < n) (sym is_t) inside
+        ] )
+    , ( λ k v k_below at t2 arrow. widen t2 (covered k v k_below at t2 arrow) )
+    , widen a start
+    , λ i t2 w from_j at2 inside2. split (eqb i j)
+        (λ yes. let t_is : t2 ≡ t = grind only (yes, at2, edge_is) in
+            inr (subst (λ x. In (stack ++ [ t ]) x) (sym t_is) (in_last stack t)))
+        (λ nope. let other : i ≢ j = λ eq. absurd (grind only (nope, eq)) in
+            widen t2 (from i t2 w (omega only (from_j, other)) at2 inside2)) )
+
+pub pass_step : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (stack : List ℕ) (u j : ℕ)
+    (e : ℕ × ℕ × E)
+    → CoveredFrom n edges seen stack u (suc j) → get_elem? edges j ≡ some e
+    → (e.0 ≢ u) ⊎ (n ≤ e.1) ⊎ (get_or seen e.1 false ≡ true)
+    → CoveredFrom n edges seen stack u j
+pass_step n edges seen stack u j e from edge why i t w from_j at inside = split (eqb i j)
+    (λ yes. let same : e ≡ (u, t, w) = grind only (yes, at, edge) in
+        elim why [
+          | inl other ↦ absurd (other (ap (λ x. x.0) same))
+          | inr (inl past) ↦ absurd (omega only (past, inside, ap (λ x. x.1) same))
+          | inr (inr on) ↦ inl (subst (λ x. get_or seen x false ≡ true) (ap (λ x. x.1) same) on)
+        ])
+    (λ nope. let other : i ≢ j = λ eq. absurd (grind only (nope, eq)) in from i t w (omega only (from_j, other)) at inside)
+
+-- ---- After the edges
+
+pub close : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (order stack : List ℕ) (u : ℕ)
+    → 0 < length order → get_elem? order (length order - 1) ≡ some u
+    → Covered n edges seen order stack (length order - 1) → CoveredFrom n edges seen stack u 0
+    → Covered n edges seen order stack (length order)
+close n edges seen order stack u pos at covered from k u2 below at2 t (i, w, edge, inside) =
+    split (ltb k (length order - 1))
+      (λ lt. covered k u2 (grind only lt) at2 t (i, w, edge, inside))
+      (λ ge. let ge2 : length order - 1 ≤ k = grind only ge in
+          let k_is : k ≡ length order - 1 = omega only (below, ge2) in
+          let at3 : get_elem? order (length order - 1) ≡ some u2 = subst (λ x. get_elem? order x ≡ some u2) k_is at2 in
+          let u_is : u2 ≡ u = grind only (at, at3) in
+          from i t w (omega) (subst (λ x. get_elem? edges i ≡ some (x, t, w)) u_is edge) inside)
+
+-- With the stack empty, each node that can be reached is in the order.
+pub dfs_complete : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order stack : List ℕ)
+    → length stack ≡ 0 → Marks seen order → Covered n edges seen order stack (length order)
+    → (get_or seen a false ≡ true) ⊎ In stack a
+    → (v : ℕ) → Reach n edges a v → In order v
+dfs_complete n edges a seen order stack empty marks covered start v r =
+    let nothing = λ (t : ℕ) (inside : In stack t). let (k, at) = inside in absurd (omega only (empty, at_bound stack k at)) in
+    let begin : get_or seen a false ≡ true = elim start [ | inl on ↦ on | inr inside ↦ absurd (nothing a inside) ] in
+    let closed : (u t : ℕ) → get_or seen u false ≡ true → Edge n edges u t → get_or seen t false ≡ true =
+        λ u t on arrow. let (k, at) = marks.0 u on in
+        elim (covered k u (at_bound order k at) at t arrow) [ | inl marked ↦ marked | inr inside ↦ absurd (nothing t inside) ] in
+    marks.0 v (reach_marked n edges a seen begin closed v r)
+
+-- ---- The measure
+
+pub shrinks_at : (y m s l : ℕ) → s ≤ (l - 1) + m → 0 < l → y * (m + 1) + s < suc y * (m + 1) + l
+shrinks_at y m s l small pos = omega
+
+pub shrinks : (n c m s l : ℕ) → suc c ≤ n → s ≤ (l - 1) + m → 0 < l
+    → (n - suc c) * (m + 1) + s < (n - c) * (m + 1) + l
+shrinks n c m s l le small pos =
+    let is : n - c ≡ suc (n - suc c) = omega only le in
+    subst (λ x. (n - suc c) * (m + 1) + s < x * (m + 1) + l) (sym is) (shrinks_at (n - suc c) m s l small pos)
+
+pub pop_smaller : (x l : ℕ) → 0 < l → x + (l - 1) < x + l
+pop_smaller x l pos = omega
+
+-- ---- The start and a node already marked
+
+pub empty_marks : (n : ℕ) → Marks (replicate n false) []
+empty_marks n =
+    ( λ v on. absurd (grind only (on, none_marked n v))
+    , λ k v at. absurd (grind only at) )
+
+pub one_node : (n a : ℕ) → a < n → Nodes n [ a ]
+one_node n a below k v at = elim (at_more [] a k v at) [
+    | inl old ↦ absurd (grind only old)
+    | inr is_a ↦ subst (λ x. x < n) (sym is_a) below
+  ]
+
+pub skip_popped : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order stack : List ℕ)
+    (u : ℕ)
+    → get_elem? stack (length stack - 1) ≡ some u → get_or seen u false ≡ true
+    → Covered n edges seen order stack (length order) → (get_or seen a false ≡ true) ⊎ In stack a
+    → Covered n edges seen order (take (length stack - 1) stack) (length order)
+      × ((get_or seen a false ≡ true) ⊎ In (take (length stack - 1) stack) a)
+skip_popped n edges a seen order stack u last on covered start =
+    let narrow : (v : ℕ) → (get_or seen v false ≡ true) ⊎ In stack v
+            → (get_or seen v false ≡ true) ⊎ In (take (length stack - 1) stack) v =
+        λ v was. elim was [
+          | inl marked ↦ inl marked
+          | inr inside ↦ elim (popped stack u v last inside) [
+              | inl still ↦ inr still
+              | inr is_u ↦ inl (subst (λ x. get_or seen x false ≡ true) (sym is_u) on)
+            ]
+        ] in
+    ( λ k v k_below at t arrow. narrow t (covered k v k_below at t arrow)
+    , narrow a start )

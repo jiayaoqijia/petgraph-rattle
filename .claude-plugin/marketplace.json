@@ -1,0 +1,15 @@
+{
+  "name": "petgraph-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use petgraph-rattle, a proved directed graph for Rattle, with the Graph of the Rust crate petgraph and its searches: bfs, dfs, has_path_connecting, toposort and dijkstra.",
+  "plugins": [
+    {
+      "name": "petgraph-rattle",
+      "source": "./",
+      "description": "Use petgraph-rattle, a proved directed graph for Rattle, with the Graph of the Rust crate petgraph and its searches: bfs, dfs, has_path_connecting, toposort and dijkstra."
+    }
+  ]
+}

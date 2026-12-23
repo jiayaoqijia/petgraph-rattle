@@ -1,0 +1,540 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The lists of edges at each node: what a walk along one finds, and how adding a node or an edge keeps them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same
+from Rattle.petgraph.specs use CoveredFrom, DoneFrom, Inside, Wired, end_of, ends_below, hits, ids_below, last_edge_below, joins, newest_below,
+    target_of, targets_below
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length,
+    get_or-append, get_or-append_right,
+    length-append, length-map, length-set, set
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A case split on a test, that keeps the test's value.
+split : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+split true on_true _ = on_true refl
+split false _ on_false = on_false refl
+
+-- What there is at `k`, with its equation.
+pub at_case : {A : Type 0} (xs : List A) (k : ℕ) → (get_elem? xs k ≡ none) ⊎ ((x : A) × (get_elem? xs k ≡ some x))
+at_case {A = A} xs k = go (get_elem? xs k) refl
+  where
+    go : (o : Option A) → get_elem? xs k ≡ o → (get_elem? xs k ≡ none) ⊎ ((x : A) × (get_elem? xs k ≡ some x))
+    go none p = inl p
+    go (some x) p = inr (x, p)
+
+-- ---- One step of each list, at an index with an edge and at one past the end
+
+pub hits_at : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ) (x : ℕ × ℕ × E)
+    → get_elem? edges k ≡ some x → hits inc a edges k ≡ eqb (end_of inc x) a
+hits_at inc a edges k x at = ap (λ o. elim o [ | none ↦ false | some edge ↦ eqb (cond inc edge.1 edge.0) a ]) at
+
+pub hits_none : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → get_elem? edges k ≡ none → hits inc a edges k ≡ false
+hits_none inc a edges k at = ap (λ o. elim o [ | none ↦ false | some edge ↦ eqb (cond inc edge.1 edge.0) a ]) at
+
+pub ends_at : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ) (x : ℕ × ℕ × E)
+    → get_elem? edges k ≡ some x
+    → ends_below inc a edges (suc k) ≡ cond (eqb (end_of inc x) a) [ end_of (not inc) x ] [] ++ ends_below inc a edges k
+ends_at inc a edges k x at = ap (λ o. elim o [ | none ↦ ends_below inc a edges k
+    | some edge ↦ cond (eqb (end_of inc edge) a) [ end_of (not inc) edge ] [] ++ ends_below inc a edges k ]) at
+
+pub ends_none : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → get_elem? edges k ≡ none → ends_below inc a edges (suc k) ≡ ends_below inc a edges k
+ends_none inc a edges k at = ap (λ o. elim o [ | none ↦ ends_below inc a edges k
+    | some edge ↦ cond (eqb (end_of inc edge) a) [ end_of (not inc) edge ] [] ++ ends_below inc a edges k ]) at
+
+pub newest_le : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ) → newest_below inc a edges k ≤ k
+newest_le _ _ _ zero = omega
+newest_le inc a edges (suc k) = split (hits inc a edges k)
+    (λ y. let e : newest_below inc a edges (suc k) ≡ suc k = ap (λ b. cond b (suc k) (newest_below inc a edges k)) y in
+        omega only (e))
+    (λ n. let e : newest_below inc a edges (suc k) ≡ newest_below inc a edges k =
+            ap (λ b. cond b (suc k) (newest_below inc a edges k)) n in
+        omega only (e, newest_le inc a edges k))
+
+-- ---- A walk along a list
+
+-- The list at `a` below `k` starts at `e`.
+abbrev pub Hit : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → ℕ → ℕ → Type 0
+Hit {E = E} inc a edges k e = (e < k) × (e < length edges)
+    × (ids_below inc a edges k ≡ e ∷ ids_below inc a edges e)
+    × ((edge : ℕ × ℕ × E) → get_elem? edges e ≡ some edge
+        → (end_of inc edge ≡ a) × (ends_below inc a edges k ≡ end_of (not inc) edge ∷ ends_below inc a edges e))
+
+-- With no edge at `k`, or one that isn't at `a`, the list below `k + 1` is that below `k`.
+skip_hit : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k e : ℕ)
+    → hits inc a edges k ≡ false → ends_below inc a edges (suc k) ≡ ends_below inc a edges k
+    → Hit inc a edges k e → Hit inc a edges (suc k) e
+skip_hit inc a edges k e off ends ih =
+    (omega only (ih.0), ih.1,
+     ap (λ b. cond b [ k ] [] ++ ids_below inc a edges k) off ∙ ih.2,
+     λ edge at. let r = ih.3 edge at in (r.0, ends ∙ r.1))
+
+pub walk_step : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k e : ℕ)
+    → newest_below inc a edges k ≡ suc e → Hit inc a edges k e
+walk_step _ _ _ zero _ h = absurd (omega only (h))
+walk_step inc a edges (suc k) e h = elim (at_case edges k) [
+  | inl nothing ↦ let off = hits_none inc a edges k nothing in
+      let h2 : newest_below inc a edges k ≡ suc e = sym (ap (λ b. cond b (suc k) (newest_below inc a edges k)) off) ∙ h in
+      skip_hit inc a edges k e off (ends_none inc a edges k nothing) (walk_step inc a edges k e h2)
+  | inr found ↦ split (eqb (end_of inc found.0) a)
+      (λ yes. let on : hits inc a edges k ≡ true = hits_at inc a edges k found.0 found.1 ∙ yes in
+          let s : suc k ≡ suc e = sym (ap (λ b. cond b (suc k) (newest_below inc a edges k)) on) ∙ h in
+          let ek : k ≡ e = omega only (s) in
+          subst (λ y. Hit inc a edges (suc k) y) ek
+            (omega, at_bound edges k found.1,
+             ap (λ b. cond b [ k ] [] ++ ids_below inc a edges k) on,
+             λ edge at. let same : found.0 ≡ edge = grind only (found.1, at) in
+                 subst (λ z. (end_of inc z ≡ a) × (ends_below inc a edges (suc k) ≡ end_of (not inc) z ∷ ends_below inc a edges k))
+                   same
+                   (grind only (yes),
+                    ends_at inc a edges k found.0 found.1 ∙ ap (λ b. cond b [ end_of (not inc) found.0 ] [] ++ ends_below inc a edges k) yes)))
+      (λ no. let off : hits inc a edges k ≡ false = hits_at inc a edges k found.0 found.1 ∙ no in
+          let h2 : newest_below inc a edges k ≡ suc e = sym (ap (λ b. cond b (suc k) (newest_below inc a edges k)) off) ∙ h in
+          skip_hit inc a edges k e off
+            (ends_at inc a edges k found.0 found.1 ∙ ap (λ b. cond b [ end_of (not inc) found.0 ] [] ++ ends_below inc a edges k) no)
+            (walk_step inc a edges k e h2))
+]
+
+pub walk_end : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → newest_below inc a edges k ≡ 0 → (ids_below inc a edges k ≡ []) × (ends_below inc a edges k ≡ [])
+walk_end _ _ _ zero _ = (refl, refl)
+walk_end inc a edges (suc k) h = split (hits inc a edges k)
+    (λ on. absurd (omega only (sym (ap (λ b. cond b (suc k) (newest_below inc a edges k)) on) ∙ h)))
+    (λ off. let h2 : newest_below inc a edges k ≡ 0 = sym (ap (λ b. cond b (suc k) (newest_below inc a edges k)) off) ∙ h in
+        let ih = walk_end inc a edges k h2 in
+        let ends : ends_below inc a edges (suc k) ≡ ends_below inc a edges k = elim (at_case edges k) [
+          | inl nothing ↦ ends_none inc a edges k nothing
+          | inr found ↦ ends_at inc a edges k found.0 found.1
+              ∙ ap (λ b. cond b [ end_of (not inc) found.0 ] [] ++ ends_below inc a edges k) (sym (hits_at inc a edges k found.0 found.1) ∙ off)
+        ] in
+        (ap (λ b. cond b [ k ] [] ++ ids_below inc a edges k) off ∙ ih.0, ends ∙ ih.1))
+
+-- The targets from `a` are the other ends of its outgoing list.
+pub targets_are : {E : Type 0} (a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ) → targets_below a edges k ≡ ends_below false a edges k
+targets_are _ _ zero = refl
+targets_are a edges (suc k) = elim (at_case edges k) [
+  | inl nothing ↦ ap (λ o. elim o [ | none ↦ [] | some edge ↦ cond (eqb edge.0 a) [ edge.1 ] [] ] ++ targets_below a edges k) nothing
+      ∙ targets_are a edges k ∙ sym (ends_none false a edges k nothing)
+  | inr found ↦ ap (λ o. elim o [ | none ↦ [] | some edge ↦ cond (eqb edge.0 a) [ edge.1 ] [] ] ++ targets_below a edges k) found.1
+      ∙ ap (λ l. cond (eqb found.0.0 a) [ found.0.1 ] [] ++ l) (targets_are a edges k)
+      ∙ sym (ends_at false a edges k found.0 found.1)
+]
+
+-- What `find_edge` finds: the newest edge to `b` in the list at `a`.
+pub last_skip : {E : Type 0} (a b : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → hits false a edges k ≡ false → last_edge_below a b edges (suc k) ≡ last_edge_below a b edges k
+last_skip a b edges k off = elim (at_case edges k) [
+  | inl nothing ↦ ap (λ o. cond (elim o [ | none ↦ false | some edge ↦ eqb edge.0 a && eqb edge.1 b ]) (some k) (last_edge_below a b edges k)) nothing
+  | inr found ↦ let src : eqb found.0.0 a ≡ false = sym (hits_at false a edges k found.0 found.1) ∙ off in
+      ap (λ o. cond (elim o [ | none ↦ false | some edge ↦ eqb edge.0 a && eqb edge.1 b ]) (some k) (last_edge_below a b edges k)) found.1
+      ∙ ap (λ t. cond (t && eqb found.0.1 b) (some k) (last_edge_below a b edges k)) src
+]
+
+pub last_walk : {E : Type 0} (a b : ℕ) (edges : List (ℕ × ℕ × E)) (k i : ℕ)
+    → newest_below false a edges k ≤ i → i ≤ k → last_edge_below a b edges k ≡ last_edge_below a b edges i
+last_walk a b edges zero i _ le = let z : i ≡ 0 = omega only (le) in ap (last_edge_below a b edges) (sym z)
+last_walk a b edges (suc k) i low le = split (hits false a edges k)
+    (λ on. let e : newest_below false a edges (suc k) ≡ suc k = ap (λ c. cond c (suc k) (newest_below false a edges k)) on in
+        let z : i ≡ suc k = omega only (e, low, le) in ap (last_edge_below a b edges) (sym z))
+    (λ off. let e : newest_below false a edges (suc k) ≡ newest_below false a edges k =
+            ap (λ c. cond c (suc k) (newest_below false a edges k)) off in
+        let cases : (i ≤ k) ⊎ (i ≡ suc k) = omega only (le) in
+        elim cases [
+          | inl lek ↦ last_skip a b edges k off ∙ last_walk a b edges k i (omega only (e, low)) lek
+          | inr eqk ↦ ap (last_edge_below a b edges) (sym eqk)
+        ])
+
+pub last_at : {E : Type 0} (a b : ℕ) (edges : List (ℕ × ℕ × E)) (e : ℕ) (x : ℕ × ℕ × E)
+    → get_elem? edges e ≡ some x → end_of false x ≡ a
+    → last_edge_below a b edges (suc e) ≡ cond (eqb x.1 b) (some e) (last_edge_below a b edges e)
+last_at a b edges e x at src =
+    ap (λ o. cond (elim o [ | none ↦ false | some edge ↦ eqb edge.0 a && eqb edge.1 b ]) (some e) (last_edge_below a b edges e)) at
+    ∙ ap (λ t. cond (t && eqb x.1 b) (some e) (last_edge_below a b edges e)) s
+  where
+    s : eqb x.0 a ≡ true
+    s = grind only (src)
+
+pub last_none : {E : Type 0} (a b : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → newest_below false a edges k ≡ 0 → last_edge_below a b edges k ≡ none
+last_none a b edges k h = last_walk a b edges k 0 (omega only (h)) (omega)
+
+-- ---- Adding a node or an edge
+
+pub newest_outside : {E : Type 0} (inc : Bool) (n a : ℕ) (edges : List (ℕ × ℕ × E)) (k : ℕ)
+    → Inside n edges → n ≤ a → newest_below inc a edges k ≡ 0
+newest_outside _ _ _ _ zero _ _ = refl
+newest_outside inc n a edges (suc k) inside past =
+    let off : hits inc a edges k ≡ false = elim (at_case edges k) [
+      | inl nothing ↦ hits_none inc a edges k nothing
+      | inr found ↦ let ends = inside k found.0 found.1 in
+          let e : eqb (end_of inc found.0) a ≡ false = grind only (ends.0, ends.1, past) in
+          hits_at inc a edges k found.0 found.1 ∙ e
+    ] in
+    ap (λ c. cond c (suc k) (newest_below inc a edges k)) off ∙ newest_outside inc n a edges k inside past
+
+pub newest_front : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (x : ℕ × ℕ × E) (k : ℕ)
+    → k ≤ length edges → newest_below inc a (edges ++ [ x ]) k ≡ newest_below inc a edges k
+newest_front _ _ _ _ zero _ = refl
+newest_front inc a edges x (suc k) le =
+    let same : hits inc a (edges ++ [ x ]) k ≡ hits inc a edges k =
+        ap (λ o. elim o [ | none ↦ false | some edge ↦ eqb (cond inc edge.1 edge.0) a ]) (at_front edges [ x ] k (omega only (le))) in
+    ap (λ c. cond c (suc k) (newest_below inc a (edges ++ [ x ]) k)) same
+    ∙ ap (λ m. cond (hits inc a edges k) (suc k) m) (newest_front inc a edges x k (omega only (le)))
+
+pub newest_last : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (x : ℕ × ℕ × E)
+    → newest_below inc a (edges ++ [ x ]) (length (edges ++ [ x ]))
+        ≡ cond (eqb (end_of inc x) a) (suc (length edges)) (newest_below inc a edges (length edges))
+newest_last inc a edges x =
+    let len : length (edges ++ [ x ]) ≡ suc (length edges) = grind only (length-append edges [ x ]) in
+    let at : get_elem? (edges ++ [ x ]) (length edges) ≡ some x = at_back edges [ x ] (length edges) 0 (omega) in
+    ap (newest_below inc a (edges ++ [ x ])) len
+    ∙ ap (λ c. cond c (suc (length edges)) (newest_below inc a (edges ++ [ x ]) (length edges))) (hits_at inc a (edges ++ [ x ]) (length edges) x at)
+    ∙ ap (λ m. cond (eqb (end_of inc x) a) (suc (length edges)) m) (newest_front inc a edges x (length edges) (omega))
+
+pub inside_node : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) → Inside n edges → Inside (n + 1) edges
+inside_node n edges inside j edge at = let r = inside j edge at in (omega only (r.0), omega only (r.1))
+
+pub inside_edge : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (x : ℕ × ℕ × E) → Inside n edges
+    → x.0 < n → x.1 < n → Inside n (edges ++ [ x ])
+inside_edge n edges x inside s t j edge at = elim (at_case edges j) [
+  | inl nothing ↦ let bound : j < length (edges ++ [ x ]) = at_bound (edges ++ [ x ]) j at in
+      let len = length-append edges [ x ] in
+      let cases : (j < length edges) ⊎ (length edges ≤ j) = omega in
+      elim cases [
+        | inl lt ↦ absurd (grind only (at_front edges [ x ] j lt, at, nothing))
+        | inr ge ↦ let jl : j ≡ length edges = omega only (ge, bound, len) in
+            let same : x ≡ edge = grind only (at_back edges [ x ] j 0 (omega only (jl)), at) in
+            subst (λ z. (z.0 < n) × (z.1 < n)) same (s, t)
+      ]
+  | inr found ↦ let same : found.0 ≡ edge = grind only (at, found.1, at_front edges [ x ] j (at_bound edges j found.1)) in
+      subst (λ z. (z.0 < n) × (z.1 < n)) same (inside j found.0 found.1)
+]
+
+zero_only : (i : ℕ) → ◌≡◌ {A = ℕ} (get_or [ 0 ] i 0) 0
+zero_only zero = refl
+zero_only (suc _) = refl
+
+pub wired_node : {E : Type 0} (inc : Bool) (n : ℕ) (edges : List (ℕ × ℕ × E)) (first next : List ℕ)
+    → Inside n edges → Wired inc n edges first next → Wired inc (n + 1) edges (first ++ [ 0 ]) next
+wired_node inc n edges first next inside w =
+    (grind only (w.0, length-append first [ 0 ]), w.1,
+     λ a below. let cases : (a < n) ⊎ (n ≤ a) = omega in
+        elim cases [
+          | inl lt ↦ get_or-append first [ 0 ] 0 a (omega only (lt, w.0)) ∙ w.2 a lt
+          | inr ge ↦ get_or-append_right first [ 0 ] 0 a (omega only (ge, w.0)) ∙ zero_only (a - length first)
+              ∙ sym (newest_outside inc n a edges (length edges) inside ge)
+        ],
+     w.3)
+
+pub wired_edge : {E : Type 0} (inc : Bool) (n : ℕ) (edges : List (ℕ × ℕ × E)) (first next : List ℕ) (x : ℕ × ℕ × E) (v : ℕ)
+    → Wired inc n edges first next → end_of inc x < n → get_elem? first (end_of inc x) ≡ some v
+    → Wired inc n (edges ++ [ x ]) (set first (end_of inc x) (length edges + 1)) (next ++ [ v ])
+wired_edge inc n edges first next x v w inside head =
+    (grind only (w.0, length-set first (end_of inc x) (length edges + 1)),
+     grind only (w.1, length-append next [ v ], length-append edges [ x ]),
+     λ a below. split (eqb (end_of inc x) a)
+        (λ yes. let same : end_of inc x ≡ a = grind only (yes) in
+            let l : get_or (set first (end_of inc x) (length edges + 1)) a 0 ≡ length edges + 1 =
+                subst (λ z. get_or (set first (end_of inc x) (length edges + 1)) z 0 ≡ length edges + 1) same
+                  (get_or-set_same first (end_of inc x) (length edges + 1) 0 (omega only (inside, w.0))) in
+            let one : length edges + 1 ≡ suc (length edges) = omega in
+            l ∙ one ∙ sym (newest_last inc a edges x
+              ∙ ap (λ c. cond c (suc (length edges)) (newest_below inc a edges (length edges))) yes))
+        (λ no. let differs : end_of inc x ≢ a = λ e. absurd (grind only (no, e)) in
+            get_or-set-ne first (end_of inc x) a (length edges + 1) 0 differs ∙ w.2 a below
+            ∙ sym (newest_last inc a edges x
+              ∙ ap (λ c. cond c (suc (length edges)) (newest_below inc a edges (length edges))) no)),
+     λ j edge at. let cases : (j < length edges) ⊎ (length edges ≤ j) = omega in
+        elim cases [
+          | inl lt ↦ let at2 : get_elem? edges j ≡ some edge = sym (at_front edges [ x ] j lt) ∙ at in
+              get_or-append next [ v ] 0 j (omega only (lt, w.1)) ∙ w.3 j edge at2
+              ∙ sym (newest_front inc (end_of inc edge) edges x j (omega only (lt)))
+          | inr ge ↦ let bound : j < length (edges ++ [ x ]) = at_bound (edges ++ [ x ]) j at in
+              let jl : j ≡ length edges = omega only (ge, bound, length-append edges [ x ]) in
+              let same : x ≡ edge = grind only (at_back edges [ x ] j 0 (omega only (jl)), at) in
+              let gap : j - length next ≡ 0 = omega only (w.1, jl) in
+              let lv : get_or (next ++ [ v ]) j 0 ≡ v =
+                  get_or-append_right next [ v ] 0 j (omega only (w.1, jl)) ∙ ap (λ i. get_or [ v ] i 0) gap in
+              let vf : v ≡ get_or first (end_of inc x) 0 =
+                  grind only (head, get_elem?-eq-get_or first 0 {n = end_of inc x} (omega only (inside, w.0))) in
+              lv ∙ vf ∙ w.2 (end_of inc x) inside ∙ sym (newest_front inc (end_of inc x) edges x (length edges) (omega))
+              ∙ subst (λ z. newest_below inc (end_of inc x) (edges ++ [ x ]) (length edges)
+                    ≡ newest_below inc (end_of inc z) (edges ++ [ x ]) j)
+                  same (ap (newest_below inc (end_of inc x) (edges ++ [ x ])) (sym jl))
+        ])
+
+-- ---- No edge of the list is skipped
+
+pub quiet : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k i : ℕ)
+    → newest_below inc a edges k ≤ i → i < k → hits inc a edges i ≡ false
+quiet _ _ _ zero _ _ lt = absurd (omega only (lt))
+quiet inc a edges (suc k) i low lt = split (hits inc a edges k)
+    (λ on. let e : newest_below inc a edges (suc k) ≡ suc k = ap (λ c. cond c (suc k) (newest_below inc a edges k)) on in
+        absurd (omega only (e, low, lt)))
+    (λ off. let e : newest_below inc a edges (suc k) ≡ newest_below inc a edges k =
+            ap (λ c. cond c (suc k) (newest_below inc a edges k)) off in
+        let cases : (i < k) ⊎ (i ≡ k) = omega only (lt) in
+        elim cases [
+          | inl below ↦ quiet inc a edges k i (omega only (e, low)) below
+          | inr same ↦ subst (λ z. hits inc a edges z ≡ false) (sym same) off
+        ])
+
+-- Between the head of the list at `u` below `k` and `k`, no edge leaves `u`.
+pub none_between : {E : Type 0} (u : ℕ) (edges : List (ℕ × ℕ × E)) (k j i t : ℕ) (w : E)
+    → newest_below false u edges k ≤ j → j ≤ i → i < k → get_elem? edges i ≡ some (u, t, w) → ⊥
+none_between u edges k j i t w low ji lt at =
+    let on : hits false u edges i ≡ eqb u u = hits_at false u edges i (u, t, w) at in
+    let off : hits false u edges i ≡ false = quiet false u edges k i (omega only (low, ji)) lt in
+    absurd (grind only (on, off))
+
+-- ---- Reading the lists
+
+pub none_past : {A : Type 0} (xs : List A) (k : ℕ) → get_elem? xs k ≡ none → length xs ≤ k
+none_past [] _ _ = omega
+none_past (x ∷ xs) zero e = absurd (grind only (e))
+none_past (x ∷ xs) (suc k) e = omega only (none_past xs k e)
+
+pub read_first : {E : Type 0} (inc : Bool) (n : ℕ) (edges : List (ℕ × ℕ × E)) (first next : List ℕ) (a v : ℕ)
+    → Wired inc n edges first next → a < n → get_elem? first a ≡ some v → v ≡ newest_below inc a edges (length edges)
+read_first inc n edges first next a v w lt at =
+    let full : get_elem? first a ≡ some (get_or first a 0) = get_elem?-eq-get_or first 0 {n = a} (omega only (lt, w.0)) in
+    let same : v ≡ get_or first a 0 = grind only (at, full) in
+    same ∙ w.2 a lt
+
+pub read_next : {E : Type 0} (inc : Bool) (n : ℕ) (edges : List (ℕ × ℕ × E)) (first next : List ℕ) (e v : ℕ)
+    → Wired inc n edges first next → e < length edges → get_elem? next e ≡ some v
+    → elim (get_elem? edges e) [ | none ↦ ⊥ | some edge ↦ v ≡ newest_below inc (end_of inc edge) edges e ]
+read_next inc n edges first next e v w lt at = elim (at_case edges e) [
+  | inl nothing ↦ absurd (omega only (none_past edges e nothing, lt))
+  | inr found ↦
+      let full : get_elem? next e ≡ some (get_or next e 0) = get_elem?-eq-get_or next 0 {n = e} (omega only (lt, w.1)) in
+      let same : v ≡ get_or next e 0 = grind only (at, full) in
+      subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ v ≡ newest_below inc (end_of inc edge) edges e ]) (sym found.1)
+        (same ∙ w.3 e found.0 found.1)
+]
+
+-- The invariant of a graph, after adding a node or an edge.
+abbrev pub Kept : {N E : Type 0} → List N → List (ℕ × ℕ × E) → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Kept nodes edges of on inf inn = Inside (length nodes) edges × Wired false (length nodes) edges of on
+    × Wired true (length nodes) edges inf inn
+
+pub kept_node : {N E : Type 0} (nodes : List N) (edges : List (ℕ × ℕ × E)) (of on inf inn : List ℕ) (w : N)
+    → Kept nodes edges of on inf inn → Kept (nodes ++ [ w ]) edges (of ++ [ 0 ]) on (inf ++ [ 0 ]) inn
+kept_node nodes edges of on inf inn w inv =
+    let len : length nodes + 1 ≡ length (nodes ++ [ w ]) = grind only (length-append nodes [ w ]) in
+    subst (λ n. Inside n edges × Wired false n edges (of ++ [ 0 ]) on × Wired true n edges (inf ++ [ 0 ]) inn) len
+      (inside_node (length nodes) edges inv.0, wired_node false (length nodes) edges of on inv.0 inv.1,
+       wired_node true (length nodes) edges inf inn inv.0 inv.2)
+
+pub kept_edge : {N E : Type 0} (nodes : List N) (edges : List (ℕ × ℕ × E)) (of on inf inn : List ℕ) (a b : ℕ) (w : E)
+    (vo vi : ℕ) → Kept nodes edges of on inf inn → a < length nodes → b < length nodes
+    → get_elem? of a ≡ some vo → get_elem? inf b ≡ some vi
+    → Kept nodes (edges ++ [ (a, b, w) ]) (set of a (length edges + 1)) (on ++ [ vo ]) (set inf b (length edges + 1)) (inn ++ [ vi ])
+kept_edge nodes edges of on inf inn a b w vo vi inv sa sb ho hi =
+    (inside_edge (length nodes) edges (a, b, w) inv.0 sa sb,
+     wired_edge false (length nodes) edges of on (a, b, w) vo inv.1 sa ho,
+     wired_edge true (length nodes) edges inf inn (a, b, w) vi inv.2 sb hi)
+
+-- ---- A step of a walk, and its end, as the loops of the methods see them
+
+pub walk_at : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p e : ℕ)
+    → p ≡ newest_below inc a edges k → ¬ (p ≡ 0) → e ≡ p - 1 → Hit inc a edges k e
+walk_at inc a edges k p e pk nz ep =
+    let q : p ≡ suc e = omega only (nz, ep) in
+    walk_step inc a edges k e (sym pk ∙ q)
+
+pub walk_edge : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p e : ℕ)
+    → p ≡ newest_below inc a edges k → ¬ (p ≡ 0) → e ≡ p - 1
+    → (x : ℕ × ℕ × E) × (get_elem? edges e ≡ some x) × (end_of inc x ≡ a)
+walk_edge inc a edges k p e pk nz ep =
+    let h = walk_at inc a edges k p e pk nz ep in
+    elim (at_case edges e) [
+      | inl nothing ↦ absurd (omega only (none_past edges e nothing, h.1))
+      | inr found ↦ (found.0, found.1, (h.3 found.0 found.1).0)
+    ]
+
+pub walk_ends : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p e p2 v : ℕ) (out : List ℕ)
+    (x : ℕ × ℕ × E) → p ≡ newest_below inc a edges k → ¬ (p ≡ 0) → e ≡ p - 1 → get_elem? edges e ≡ some x
+    → p2 ≡ newest_below inc (end_of inc x) edges e → v ≡ end_of (not inc) x
+    → out ++ ends_below inc a edges k ≡ ends_below inc a edges (length edges)
+    → (e ≤ length edges) × (p2 ≡ newest_below inc a edges e)
+      × ((out ++ [ v ]) ++ ends_below inc a edges e ≡ ends_below inc a edges (length edges)) × (p2 < p)
+walk_ends inc a edges k p e p2 v out x pk nz ep at p2e ve sofar =
+    let h = walk_at inc a edges k p e pk nz ep in
+    let r = h.3 x at in
+    let p2a : p2 ≡ newest_below inc a edges e = p2e ∙ ap (λ z. newest_below inc z edges e) r.0 in
+    ( omega only (h.1), p2a,
+      append_assoc out [ v ] (ends_below inc a edges e)
+        ∙ ap (λ z. out ++ (z ∷ ends_below inc a edges e)) ve ∙ ap (λ l. out ++ l) (sym r.1) ∙ sofar,
+      omega only (p2a, newest_le inc a edges e, ep, nz) )
+
+pub walk_ids : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p e p2 : ℕ) (out : List ℕ)
+    (x : ℕ × ℕ × E) → p ≡ newest_below inc a edges k → ¬ (p ≡ 0) → e ≡ p - 1 → get_elem? edges e ≡ some x
+    → p2 ≡ newest_below inc (end_of inc x) edges e
+    → out ++ ids_below inc a edges k ≡ ids_below inc a edges (length edges)
+    → (e ≤ length edges) × (p2 ≡ newest_below inc a edges e)
+      × ((out ++ [ e ]) ++ ids_below inc a edges e ≡ ids_below inc a edges (length edges)) × (p2 < p)
+walk_ids inc a edges k p e p2 out x pk nz ep at p2e sofar =
+    let h = walk_at inc a edges k p e pk nz ep in
+    let r = h.3 x at in
+    let p2a : p2 ≡ newest_below inc a edges e = p2e ∙ ap (λ z. newest_below inc z edges e) r.0 in
+    ( omega only (h.1), p2a,
+      append_assoc out [ e ] (ids_below inc a edges e) ∙ ap (λ l. out ++ l) (sym h.2) ∙ sofar,
+      omega only (p2a, newest_le inc a edges e, ep, nz) )
+
+pub walk_done : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p : ℕ) (out : List ℕ)
+    → p ≡ newest_below inc a edges k → p ≡ 0
+    → (out ++ ends_below inc a edges k ≡ ends_below inc a edges (length edges)) → out ≡ ends_below inc a edges (length edges)
+walk_done inc a edges k p out pk z sofar =
+    sym (append-nil out) ∙ ap (λ l. out ++ l) (sym (walk_end inc a edges k (sym pk ∙ z)).1) ∙ sofar
+
+pub walk_done_ids : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p : ℕ) (out : List ℕ)
+    → p ≡ newest_below inc a edges k → p ≡ 0
+    → (out ++ ids_below inc a edges k ≡ ids_below inc a edges (length edges)) → out ≡ ids_below inc a edges (length edges)
+walk_done_ids inc a edges k p out pk z sofar =
+    sym (append-nil out) ∙ ap (λ l. out ++ l) (sym (walk_end inc a edges k (sym pk ∙ z)).0) ∙ sofar
+
+-- `find_edge`: past an edge to another node, and at one to `b`.
+pub find_on : {E : Type 0} (a b : ℕ) (edges : List (ℕ × ℕ × E)) (k p e : ℕ) (x : ℕ × ℕ × E)
+    → k ≤ length edges → p ≡ newest_below false a edges k → ¬ (p ≡ 0) → e ≡ p - 1 → get_elem? edges e ≡ some x
+    → last_edge_below a b edges k ≡ cond (eqb x.1 b) (some e) (last_edge_below a b edges e)
+find_on a b edges k p e x kle pk nz ep at =
+    let h = walk_at false a edges k p e pk nz ep in
+    let r = h.3 x at in
+    let low : newest_below false a edges k ≤ suc e = omega only (pk, ep, nz) in
+    last_walk a b edges k (suc e) low (omega only (h.0)) ∙ last_at a b edges e x at r.0
+
+-- ---- What a search keeps along the list at `u`
+
+pub done_gap : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (u k j : ℕ)
+    → DoneFrom n edges seen u k → newest_below false u edges k ≤ j → DoneFrom n edges seen u j
+done_gap n edges seen u k j from low i t w ji at inside =
+    let cases : (i < k) ⊎ (k ≤ i) = omega in
+    elim cases [
+      | inl lt ↦ absurd (none_between u edges k j i t w low ji lt at)
+      | inr ge ↦ from i t w ge at inside
+    ]
+
+pub covered_gap : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (stack : List ℕ) (u k j : ℕ)
+    → CoveredFrom n edges seen stack u k → newest_below false u edges k ≤ j → CoveredFrom n edges seen stack u j
+covered_gap n edges seen stack u k j from low i t w ji at inside =
+    let cases : (i < k) ⊎ (k ≤ i) = omega in
+    elim cases [
+      | inl lt ↦ absurd (none_between u edges k j i t w low ji lt at)
+      | inr ge ↦ from i t w ge at inside
+    ]
+
+-- ---- The lists depend only on the ends of the edges, not on their weights
+
+abbrev pub pair_at : {E : Type 0} → List (ℕ × ℕ × E) → ℕ → Option (ℕ × ℕ)
+pair_at edges j = elim (get_elem? edges j) [ | none ↦ none | some edge ↦ some (edge.0, edge.1) ]
+
+-- Two lists of edges with the same ends, whatever their weights.
+abbrev pub Agree : {E F : Type 0} → List (ℕ × ℕ × E) → List (ℕ × ℕ × F) → Type 0
+Agree l1 l2 = (length l1 ≡ length l2) × ((j : ℕ) → pair_at l1 j ≡ pair_at l2 j)
+
+hits_ends : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (j : ℕ)
+    → hits inc a edges j ≡ elim (pair_at edges j) [ | none ↦ false | some p ↦ eqb (cond inc p.1 p.0) a ]
+hits_ends inc a edges j = elim (at_case edges j) [
+  | inl nothing ↦ rw nothing refl
+  | inr found ↦ rw found.1 refl
+]
+
+pub newest_agree : {E F : Type 0} (inc : Bool) (a : ℕ) (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F)) (k : ℕ)
+    → Agree l1 l2 → newest_below inc a l1 k ≡ newest_below inc a l2 k
+newest_agree _ _ _ _ zero _ = refl
+newest_agree inc a l1 l2 (suc k) ag =
+    let same : hits inc a l1 k ≡ hits inc a l2 k =
+        hits_ends inc a l1 k
+        ∙ ap (λ o. elim o [ | none ↦ false | some p ↦ eqb (cond inc p.1 p.0) a ]) (ag.1 k)
+        ∙ sym (hits_ends inc a l2 k) in
+    ap (λ c. cond c (suc k) (newest_below inc a l1 k)) same
+    ∙ ap (λ m. cond (hits inc a l2 k) (suc k) m) (newest_agree inc a l1 l2 k ag)
+
+-- The edge of the other list at the same place, with the same ends.
+pub partner : {E F : Type 0} (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F)) (j : ℕ) (e2 : ℕ × ℕ × F)
+    → Agree l1 l2 → get_elem? l2 j ≡ some e2
+    → (e1 : ℕ × ℕ × E) × (get_elem? l1 j ≡ some e1) × (e1.0 ≡ e2.0) × (e1.1 ≡ e2.1)
+partner l1 l2 j e2 ag at2 =
+    let two : pair_at l2 j ≡ some (e2.0, e2.1) =
+        ap (λ o. elim o [ | none ↦ none | some edge ↦ some (edge.0, edge.1) ]) at2 in
+    elim (at_case l1 j) [
+      | inl nothing ↦
+          let one : pair_at l1 j ≡ none = ap (λ o. elim o [ | none ↦ none | some edge ↦ some (edge.0, edge.1) ]) nothing in
+          absurd (grind only (one, two, ag.1 j))
+      | inr found ↦
+          let one : pair_at l1 j ≡ some (found.0.0, found.0.1) =
+              ap (λ o. elim o [ | none ↦ none | some edge ↦ some (edge.0, edge.1) ]) found.1 in
+          let both : some (found.0.0, found.0.1) ≡ some (e2.0, e2.1) = sym one ∙ ag.1 j ∙ two in
+          (found.0, found.1, grind only (both), grind only (both))
+    ]
+
+pub agree_sym : {E F : Type 0} (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F)) → Agree l1 l2 → Agree l2 l1
+agree_sym l1 l2 ag = (sym ag.0, λ j. sym (ag.1 j))
+
+pub inside_agree : {E F : Type 0} (n : ℕ) (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F))
+    → Agree l1 l2 → Inside n l1 → Inside n l2
+inside_agree n l1 l2 ag inside j e2 at2 =
+    let p = partner l1 l2 j e2 ag at2 in
+    let r = inside j p.0 p.1 in
+    (omega only (r.0, p.2), omega only (r.1, p.3))
+
+pub wired_agree : {E F : Type 0} (inc : Bool) (n : ℕ) (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F))
+    (first next : List ℕ) → Agree l1 l2 → Wired inc n l1 first next → Wired inc n l2 first next
+wired_agree inc n l1 l2 first next ag w =
+    (w.0, w.1 ∙ ag.0,
+     λ a below. w.2 a below ∙ ap (newest_below inc a l1) ag.0 ∙ newest_agree inc a l1 l2 (length l2) ag,
+     λ j e2 at2. let p = partner l1 l2 j e2 ag at2 in
+        let ends : end_of inc p.0 ≡ end_of inc e2 = grind only (p.2, p.3) in
+        w.3 j p.0 p.1 ∙ ap (λ z. newest_below inc z l1 j) ends ∙ newest_agree inc (end_of inc e2) l1 l2 j ag)
+
+-- Mapping two functions that keep the ends over one list.
+pub agree_map : {A E F : Type 0} (f : A → ℕ × ℕ × E) (g : A → ℕ × ℕ × F) (l : List A)
+    → ((x : A) → ((f x).0 ≡ (g x).0) × ((f x).1 ≡ (g x).1)) → Agree (map f l) (map g l)
+agree_map {A = A} f g l same = (length-map l f ∙ sym (length-map l g), at l)
+  where
+    at : (xs : List A) (j : ℕ) → pair_at (map f xs) j ≡ pair_at (map g xs) j
+    at [] _ = refl
+    at (x ∷ xs) zero = let s = same x in grind only (s.0, s.1)
+    at (x ∷ xs) (suc j) = at xs j
+
+pub kept_agree : {N1 N2 E F : Type 0} (n1 : List N1) (n2 : List N2) (l1 : List (ℕ × ℕ × E)) (l2 : List (ℕ × ℕ × F))
+    (of on inf inn : List ℕ) → length n1 ≡ length n2 → Agree l1 l2 → Kept n1 l1 of on inf inn → Kept n2 l2 of on inf inn
+kept_agree n1 n2 l1 l2 of on inf inn len ag k =
+    subst (λ n. Inside n l2 × Wired false n l2 of on × Wired true n l2 inf inn) len
+      (inside_agree (length n1) l1 l2 ag k.0, wired_agree false (length n1) l1 l2 of on ag k.1,
+       wired_agree true (length n1) l1 l2 inf inn ag k.2)
+
+-- A step of a walk, from what `after` ensures.
+pub walk_next : {E : Type 0} (inc : Bool) (a : ℕ) (edges : List (ℕ × ℕ × E)) (k p j p2 : ℕ)
+    → p ≡ newest_below inc a edges k → ¬ (p ≡ 0) → j ≡ p - 1
+    → elim (get_elem? edges j) [ | none ↦ ⊥ | some edge ↦ p2 ≡ newest_below inc (end_of inc edge) edges j ]
+    → (j < length edges) × (j ≤ length edges) × (p2 ≡ newest_below inc a edges j) × (p2 < p)
+walk_next inc a edges k p j p2 pk nz jp after =
+    let h = walk_at inc a edges k p j pk nz jp in
+    let fe = walk_edge inc a edges k p j pk nz jp in
+    let p2e : p2 ≡ newest_below inc (end_of inc fe.0) edges j =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ p2 ≡ newest_below inc (end_of inc edge) edges j ]) fe.1 after in
+    let p2a : p2 ≡ newest_below inc a edges j = p2e ∙ ap (λ z. newest_below inc z edges j) fe.2 in
+    (h.1, omega only (h.1), p2a, omega only (p2a, newest_le inc a edges j, jp, nz))
+
+-- A new weight on one edge keeps every pair of ends.
+pub set_agree : {E : Type 0} (l : List (ℕ × ℕ × E)) (j x y : ℕ) (w v : E)
+    → get_elem? l j ≡ some (x, y, w) → Agree l (set l j (x, y, v))
+set_agree {E = E} l j x y w v here = (sym (length-set l j (x, y, v)), λ k. by_eq k (eqb k j) refl)
+  where
+    by_eq : (k : ℕ) (b : Bool) → eqb k j ≡ b → pair_at l k ≡ pair_at (set l j (x, y, v)) k
+    by_eq k true is =
+        let same : k ≡ j = grind only (is) in
+        rw (same, here, at_set_same l j (x, y, v) (at_bound l j here)) refl
+    by_eq k false is =
+        let other : k ≢ j = λ e. absurd (grind only (is, e)) in
+        ap (λ o. elim o [ | none ↦ none | some edge ↦ some (edge.0, edge.1) ]) (sym (at_set_other l j k (x, y, v) other))

@@ -1,0 +1,86 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for the walks along a node's list in `toposort` and `dijkstra`.
+from RattleGenerated.Prelude use ThisTarget
+mod Walks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.petgraph.crate.needs use
+    algo-toposort-ends-s-requires-goal, algo-toposort-after-p-requires-goal, algo-toposort-succ-preserved-goal,
+    algo-toposort-ends-s-then-not-bit-requires-goal, algo-toposort-after-p-then-not-bit-requires-goal,
+    algo-toposort-pred-preserved-goal, algo-dijkstra-relax-requires-goal, algo-dijkstra-after-p-requires-goal,
+    algo-dijkstra-out-preserved-goal, algo-dijkstra-ends-t-requires-goal
+from Rattle.petgraph.crate.proofs.Lists use walk_at, walk_next
+from std.Bool use false, true
+
+pub algo-toposort-ends-s-requires {𝓁} : algo-toposort-ends-s-requires-goal {𝓁}
+algo-toposort-ends-s-requires generics known =
+    let w = known.succ.invariant in
+    (walk_at false known.in-Some.field-0.now known.args.g.now.1 w.0 known.succ.p known.j.result w.2 known.succ-test.is
+       known.j.is).1
+
+pub algo-toposort-after-p-requires {𝓁} : algo-toposort-after-p-requires-goal {𝓁}
+algo-toposort-after-p-requires generics known =
+    let w = known.succ.invariant in
+    (walk_at false known.in-Some.field-0.now known.args.g.now.1 w.0 known.succ.p known.j.result w.2 known.succ-test.is
+       known.j.is).1
+
+pub algo-toposort-succ-preserved {𝓁} : algo-toposort-succ-preserved-goal {𝓁}
+algo-toposort-succ-preserved generics known =
+    let w = known.succ.invariant in
+    let r = walk_next false known.in-Some.field-0.now known.args.g.now.1 w.0 known.succ.p known.j.result
+        known.after-p.result w.2 known.succ-test.is known.j.is known.after-p.ensures.value in
+    (known.j.result, r.1, r.2)
+
+pub algo-toposort-ends-s-then-not-bit-requires {𝓁} : algo-toposort-ends-s-then-not-bit-requires-goal {𝓁}
+algo-toposort-ends-s-then-not-bit-requires generics known =
+    let w = known.pred.invariant in
+    (walk_at true known.in-Some-pop.field-0 known.args.g.now.1 w.0 known.pred.p known.j.result w.2 known.pred-test.is
+       known.j.is).1
+
+pub algo-toposort-after-p-then-not-bit-requires {𝓁} : algo-toposort-after-p-then-not-bit-requires-goal {𝓁}
+algo-toposort-after-p-then-not-bit-requires generics known =
+    let w = known.pred.invariant in
+    (walk_at true known.in-Some-pop.field-0 known.args.g.now.1 w.0 known.pred.p known.j.result w.2 known.pred-test.is
+       known.j.is).1
+
+pub algo-toposort-pred-preserved {𝓁} : algo-toposort-pred-preserved-goal {𝓁}
+algo-toposort-pred-preserved generics known =
+    let w = known.pred.invariant in
+    let r = walk_next true known.in-Some-pop.field-0 known.args.g.now.1 w.0 known.pred.p known.j.result
+        known.after-p-then-not-bit.result w.2 known.pred-test.is known.j.is known.after-p-then-not-bit.ensures.value in
+    (known.j.result, r.1, r.2)
+
+pub algo-dijkstra-relax-requires {𝓁} : algo-dijkstra-relax-requires-goal {𝓁}
+algo-dijkstra-relax-requires generics known =
+    let inv = known.out.invariant in
+    let w = inv.3 in
+    record {
+      unnamed-1 = (walk_at false known.v.result known.args.g.now.1 w.0 known.out.p known.j.result w.2 known.out-test.is
+         known.j.is).1;
+      unnamed-2 = grind (inv.0, known.node_count-n.ensures.value);
+      unnamed-3 = grind (inv.1, known.node_count-n.ensures.value);
+      unnamed-4 = inv.2;
+    }
+
+pub algo-dijkstra-after-p-requires {𝓁} : algo-dijkstra-after-p-requires-goal {𝓁}
+algo-dijkstra-after-p-requires generics known =
+    let w = known.out.invariant.3 in
+    (walk_at false known.v.result known.args.g.now.1 w.0 known.out.p known.j.result w.2 known.out-test.is known.j.is).1
+
+pub algo-dijkstra-out-preserved {𝓁} : algo-dijkstra-out-preserved-goal {𝓁}
+algo-dijkstra-out-preserved generics known =
+    let inv = known.out.invariant in
+    let w = inv.3 in
+    let r = walk_next false known.v.result known.args.g.now.1 w.0 known.out.p known.j.result known.after-p.result w.2
+        known.out-test.is known.j.is known.after-p.ensures.value in
+    (grind (known.relax.ensures.value, known.node_count-n.ensures.value),
+     grind (known.relax.ensures.unnamed-2, known.node_count-n.ensures.value),
+     known.relax.ensures.unnamed-3,
+     (known.j.result, r.1, r.2), inv.4, inv.5, inv.6)
+
+pub algo-dijkstra-ends-t-requires {𝓁} : algo-dijkstra-ends-t-requires-goal {𝓁}
+algo-dijkstra-ends-t-requires generics known =
+    let w = known.out.invariant.3 in
+    (walk_at false known.v.result known.args.g.now.1 w.0 known.out.p known.j.result w.2 known.out-test.is known.j.is).1

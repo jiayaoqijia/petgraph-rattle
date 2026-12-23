@@ -1,0 +1,396 @@
+// Copyright 2026 The petgraph-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A directed graph, with the names of the `Graph` of the Rust crate `petgraph`, and its searches in `algo`.
+//!
+//! A contract sees a graph as two lists: the weights of the nodes, and the edges, each one as its source, its target and
+//! its weight. A node is its index in the first list, and an edge its index in the second.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod algo;
+
+use std::marker::Model;
+
+/// A node: its index among the nodes of a graph. A contract sees the index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeIndex(usize);
+
+impl Model for NodeIndex {
+    ghost Value = { ℕ };
+    ghost NodeIndex = { λ index. index };
+}
+
+impl NodeIndex {
+    #[inline(always)]
+    pub fn new(index: usize) -> NodeIndex
+        ensures { result ≡ index }
+    {
+        NodeIndex(index)
+    }
+
+    #[inline(always)]
+    pub fn index(self) -> usize
+        ensures { result ≡ self }
+    {
+        self.0
+    }
+}
+
+/// An edge: its index among the edges of a graph. A contract sees the index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeIndex(usize);
+
+impl Model for EdgeIndex {
+    ghost Value = { ℕ };
+    ghost EdgeIndex = { λ index. index };
+}
+
+impl EdgeIndex {
+    #[inline(always)]
+    pub fn new(index: usize) -> EdgeIndex
+        ensures { result ≡ index }
+    {
+        EdgeIndex(index)
+    }
+
+    #[inline(always)]
+    pub fn index(self) -> usize
+        ensures { result ≡ self }
+    {
+        self.0
+    }
+}
+
+/// Which end of its edges a node's list follows: the edges that leave the node, or those that come into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Outgoing,
+    Incoming,
+}
+
+#[inline(always)]
+fn is_incoming(dir: Direction) -> bool
+    ensures { result ≡ specs.incoming dir }
+{
+    match dir {
+        Direction::Outgoing => false,
+        Direction::Incoming => true,
+    }
+}
+
+/// A directed graph with weights `N` on its nodes and `E` on its edges. Two nodes may have several edges between them,
+/// and a node may have an edge to itself.
+///
+/// As in the crate, each node has the head of the list of the edges that leave it and of those that come into it, and
+/// each edge the next edge in both lists, so that walking the edges at a node takes time by their number. A list
+/// stores an edge as its index plus 1, and its end as 0.
+#[derive(Drop)]
+pub struct Graph<N, E> {
+    nodes: Vec<N>,
+    edges: Vec<(usize, usize, E)>,
+    out_first: Vec<usize>,
+    out_next: Vec<usize>,
+    in_first: Vec<usize>,
+    in_next: Vec<usize>,
+    ghost wired: {
+        specs.Inside (length nodes) edges
+        × specs.Wired false (length nodes) edges out_first out_next
+        × specs.Wired true (length nodes) edges in_first in_next
+    },
+}
+
+impl<N, E> Model for Graph<N, E> {
+    ghost Value = { List N × List (ℕ × ℕ × E) };
+    ghost Graph = { λ nodes edges out_first out_next in_first in_next. (nodes, edges) };
+}
+
+impl<N, E> Graph<N, E> {
+    #[inline]
+    pub fn new() -> Graph<N, E>
+        ensures { result ≡ ([], []) }
+    {
+        Graph {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            out_first: Vec::new(),
+            out_next: Vec::new(),
+            in_first: Vec::new(),
+            in_next: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn with_capacity(nodes: usize, edges: usize) -> Graph<N, E>
+        ensures { result ≡ ([], []) }
+    {
+        Graph {
+            nodes: Vec::with_capacity(nodes),
+            edges: Vec::with_capacity(edges),
+            out_first: Vec::with_capacity(nodes),
+            out_next: Vec::with_capacity(edges),
+            in_first: Vec::with_capacity(nodes),
+            in_next: Vec::with_capacity(edges),
+        }
+    }
+
+    #[inline]
+    pub fn node_count(&self) -> usize
+        ensures { result ≡ length self.now.0 }
+    {
+        self.nodes.len()
+    }
+
+    #[inline]
+    pub fn edge_count(&self) -> usize
+        ensures { result ≡ length self.now.1 }
+    {
+        self.edges.len()
+    }
+
+    /// Adds a node, and gives its index: the number of nodes before.
+    #[inline]
+    pub fn add_node(&mut self, weight: N) -> NodeIndex
+        ensures index { result ≡ length self.old.0 }
+        ensures { self.new ≡ (self.old.0 ++ [ weight ], self.old.1) }
+    {
+        let index = self.nodes.len();
+        self.nodes.push(weight);
+        self.out_first.push(0);
+        self.in_first.push(0);
+        NodeIndex(index)
+    }
+
+    /// Adds an edge from `a` to `b`, and gives its index. It panics if `a` or `b` is not a node.
+    #[inline]
+    pub fn add_edge(&mut self, a: NodeIndex, b: NodeIndex, weight: E) -> EdgeIndex
+        ensures index { result ≡ length self.old.1 }
+        ensures { self.new ≡ (self.old.0, self.old.1 ++ [ (a, b, weight) ]) }
+        ensures nodes { a < length self.old.0 × b < length self.old.0 }
+        panics_only_if { length self.old.0 ≤ a ⊎ length self.old.0 ≤ b }
+    {
+        let n = self.nodes.len();
+        assert!(a.0 < n && b.0 < n, "Graph::add_edge: node indices out of bounds");
+        let index = self.edges.len();
+        let out_head = self.out_first[a.0];
+        let in_head = self.in_first[b.0];
+        self.out_next.push(out_head);
+        self.in_next.push(in_head);
+        self.out_first[a.0] = index + 1;
+        self.in_first[b.0] = index + 1;
+        self.edges.push((a.0, b.0, weight));
+        EdgeIndex(index)
+    }
+
+    #[inline]
+    pub fn node_weight(&self, a: NodeIndex) -> Option<&N>
+        ensures { specs.seen result ≡ specs.get_elem? self.now.0 a }
+    {
+        if a.0 >= self.nodes.len() {
+            return None;
+        }
+        Some(&self.nodes[a.0])
+    }
+
+    #[inline]
+    pub fn edge_weight(&self, e: EdgeIndex) -> Option<&E>
+        ensures { specs.seen result ≡ elim (specs.get_elem? self.now.1 e) [ | None ↦ None | Some edge ↦ Some edge.2 ] }
+    {
+        if e.0 >= self.edges.len() {
+            return None;
+        }
+        Some(&self.edges[e.0].2)
+    }
+
+    /// The weight of a node, to change in place. The graph afterwards has the new weight at `a`, and is otherwise the
+    /// same.
+    #[inline]
+    pub fn node_weight_mut(&mut self, a: NodeIndex) -> Option<&mut N>
+        ensures {
+            elim result [
+              | Some w ↦ (specs.get_elem? self.old.0 a ≡ Some w.old) × (self.new ≡ (specs.set self.old.0 a w.new, self.old.1))
+              | None ↦ (length self.old.0 ≤ a) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        self.nodes.get_mut(a.0)
+    }
+
+    /// The weight of an edge, to change in place. The graph afterwards has the new weight on `e`, with the same ends,
+    /// and is otherwise the same.
+    #[inline]
+    pub fn edge_weight_mut(&mut self, e: EdgeIndex) -> Option<&mut E>
+        ensures {
+            elim result [
+              | Some w ↦ (x : ℕ) × (y : ℕ) × (specs.get_elem? self.old.1 e ≡ Some (x, y, w.old))
+                  × (self.new ≡ (self.old.0, specs.set self.old.1 e (x, y, w.new)))
+              | None ↦ (length self.old.1 ≤ e) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        match self.edges.get_mut(e.0) {
+            Some(edge) => Some(&mut edge.2),
+            None => None,
+        }
+    }
+
+    /// The source and the target of an edge.
+    #[inline]
+    pub fn edge_endpoints(&self, e: EdgeIndex) -> Option<(NodeIndex, NodeIndex)>
+        ensures { result ≡ elim (specs.get_elem? self.now.1 e) [ | None ↦ None | Some edge ↦ Some (edge.0, edge.1) ] }
+    {
+        if e.0 >= self.edges.len() {
+            return None;
+        }
+        Some((NodeIndex(self.edges[e.0].0), NodeIndex(self.edges[e.0].1)))
+    }
+
+    /// The head of the list at `a` (0 for its end), and so the newest edge with `a` at that end.
+    #[inline(always)]
+    pub(crate) fn head(&self, a: usize, incoming: bool) -> usize
+        ensures { result ≡ specs.newest_below incoming a self.now.1 (length self.now.1) }
+    {
+        if a >= self.nodes.len() {
+            return 0;
+        }
+        if incoming { self.in_first[a] } else { self.out_first[a] }
+    }
+
+    /// The next edge after `e` in its list, and so the newest edge before `e` with the same node at that end.
+    #[inline(always)]
+    pub(crate) fn after(&self, e: usize, incoming: bool) -> usize
+        requires { e < length self.now.1 }
+        ensures {
+            elim (specs.get_elem? self.now.1 e) [ | None ↦ ⊥
+                | Some edge ↦ result ≡ specs.newest_below incoming (specs.end_of incoming edge) self.now.1 e ]
+        }
+    {
+        if incoming { self.in_next[e] } else { self.out_next[e] }
+    }
+
+    /// The first edge in the list at `a`: the newest edge from `a`, or into it.
+    #[inline]
+    pub fn first_edge(&self, a: NodeIndex, dir: Direction) -> Option<EdgeIndex>
+        ensures { result ≡ specs.decode (specs.newest_below (specs.incoming dir) a self.now.1 (length self.now.1)) }
+    {
+        let p = self.head(a.0, is_incoming(dir));
+        if p == 0 { None } else { Some(EdgeIndex(p - 1)) }
+    }
+
+    /// The edge after `e` in its list at the node that is its source, or its target: the newest edge before `e` at
+    /// that node.
+    #[inline]
+    pub fn next_edge(&self, e: EdgeIndex, dir: Direction) -> Option<EdgeIndex>
+        ensures {
+            result ≡ elim (specs.get_elem? self.now.1 e) [ | None ↦ None
+                | Some edge ↦ specs.decode (specs.newest_below (specs.incoming dir) (specs.end_of (specs.incoming dir) edge) self.now.1 e) ]
+        }
+    {
+        if e.0 >= self.edges.len() {
+            return None;
+        }
+        let p = self.after(e.0, is_incoming(dir));
+        if p == 0 { None } else { Some(EdgeIndex(p - 1)) }
+    }
+
+    /// The nodes at the other end of the edges from `a` (`Outgoing`) or into it (`Incoming`), the newest edge first,
+    /// as the crate gives them.
+    pub fn neighbors_directed(&self, a: NodeIndex, dir: Direction) -> Vec<NodeIndex>
+        ensures { result ≡ specs.ends_below (specs.incoming dir) a self.now.1 (length self.now.1) }
+    {
+        let incoming = is_incoming(dir);
+        let mut out = Vec::new();
+        let mut p = self.head(a.0, incoming);
+        'walk: while p != 0 {
+            let e = p - 1;
+            let (s, t) = self.ends(e);
+            out.push(NodeIndex(if incoming { s } else { t }));
+            p = self.after(e, incoming);
+        }
+        out
+    }
+
+    /// The targets of the edges from `a`, the newest edge first, as the crate gives them.
+    pub fn neighbors(&self, a: NodeIndex) -> Vec<NodeIndex>
+        ensures { result ≡ specs.neighbors a self.now.1 }
+    {
+        self.neighbors_directed(a, Direction::Outgoing)
+    }
+
+    /// The edges from `a` (`Outgoing`) or into it (`Incoming`), the newest first.
+    pub fn edges_directed(&self, a: NodeIndex, dir: Direction) -> Vec<EdgeIndex>
+        ensures { result ≡ specs.ids_below (specs.incoming dir) a self.now.1 (length self.now.1) }
+    {
+        let incoming = is_incoming(dir);
+        let mut out = Vec::new();
+        let mut p = self.head(a.0, incoming);
+        'walk: while p != 0 {
+            let e = p - 1;
+            out.push(EdgeIndex(e));
+            p = self.after(e, incoming);
+        }
+        out
+    }
+
+    /// The newest edge from `a` to `b`, which is the one that the crate finds.
+    pub fn find_edge(&self, a: NodeIndex, b: NodeIndex) -> Option<EdgeIndex>
+        ensures { result ≡ specs.last_edge a b self.now.1 }
+    {
+        let mut p = self.head(a.0, false);
+        'walk: while p != 0 {
+            let e = p - 1;
+            let (_, t) = self.ends(e);
+            if t == b.0 {
+                return Some(EdgeIndex(e));
+            }
+            p = self.after(e, false);
+        }
+        None
+    }
+
+    #[inline]
+    pub fn contains_edge(&self, a: NodeIndex, b: NodeIndex) -> bool
+        ensures { result ≡ (elim (specs.last_edge a b self.now.1) [ | None ↦ false | Some _ ↦ true ]) }
+    {
+        match self.find_edge(a, b) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+}
+
+impl<N: Drop, E: Drop> Graph<N, E> {
+    /// Takes away every node and every edge.
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ ([], []) }
+    {
+        self.edges.clear();
+        self.out_next.clear();
+        self.in_next.clear();
+        self.nodes.clear();
+        self.out_first.clear();
+        self.in_first.clear();
+    }
+}
+
+impl<N, E> Graph<N, E> {
+    /// The source and target of the edge at `j`, for the searches.
+    #[inline]
+    pub(crate) fn ends(&self, j: usize) -> (usize, usize)
+        requires { j < length self.now.1 }
+        ensures { elim (specs.get_elem? self.now.1 j) [ | None ↦ ⊥ | Some edge ↦ result ≡ (edge.0, edge.1) ] }
+    {
+        (self.edges[j].0, self.edges[j].1)
+    }
+
+    #[inline]
+    pub(crate) fn weight_at(&self, j: usize) -> &E
+        requires { j < length self.now.1 }
+        ensures { elim (specs.get_elem? self.now.1 j) [ | None ↦ ⊥ | Some edge ↦ result.now ≡ edge.2 ] }
+    {
+        &self.edges[j].2
+    }
+}

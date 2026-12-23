@@ -1,0 +1,75 @@
+// Copyright 2026 The petgraph-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The steps of a build: an edge from one step to another says that the second needs the first, and its weight is the
+//! minutes between them.
+
+#![targets("x86_64-linux")]
+
+use petgraph::algo::{bfs, dijkstra, toposort};
+use petgraph::{Graph, NodeIndex};
+
+ghost { from Rattle.petgraph.specs use In, Reach };
+ghost { from native.List use get_elem? };
+
+/// The steps that have to wait for `step`: those that a path of needs reaches from it, and `step` itself.
+pub fn waiting_on<N, E>(g: &Graph<N, E>, step: NodeIndex) -> Vec<NodeIndex>
+    ensures all { (v : ℕ) → Reach (length g.now.0) g.now.1 step v → In result v }
+    ensures only { (k v : ℕ) → get_elem? result k ≡ Some v → Reach (length g.now.0) g.now.1 step v }
+    total_if { ⊤ }
+    panics_only_if { length g.now.0 ≤ step }
+{
+    bfs(g, step)
+}
+
+fn names(g: &Graph<&str, u64>, list: &Vec<NodeIndex>) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < list.len() {
+        if i > 0 {
+            out.push_str(" ");
+        }
+        match g.node_weight(list[i]) {
+            Some(name) => out.push_str(name),
+            None => out.push_str("?"),
+        }
+        i += 1;
+    }
+    out
+}
+
+#[unconfined]
+fn main() {
+    let mut g: Graph<&str, u64> = Graph::new();
+    let fetch = g.add_node("fetch");
+    let configure = g.add_node("configure");
+    let compile = g.add_node("compile");
+    let test = g.add_node("test");
+    let docs = g.add_node("docs");
+    let package = g.add_node("package");
+    g.add_edge(fetch, configure, 2);
+    g.add_edge(configure, compile, 5);
+    g.add_edge(compile, test, 9);
+    g.add_edge(compile, package, 3);
+    g.add_edge(test, package, 1);
+    g.add_edge(fetch, docs, 4);
+    g.add_edge(docs, package, 2);
+
+    match toposort(&g) {
+        Ok(order) => println!("an order that works: {}", names(&g, &order)),
+        Err(step) => println!("a cycle through {}", step.index()),
+    }
+    println!("waiting on configure: {}", names(&g, &waiting_on(&g, configure)));
+    let dist = dijkstra(&g, fetch);
+    match dist[package.index()] {
+        Some(d) => println!("fewest minutes from fetch to package: {}", d),
+        None => println!("package cannot be reached"),
+    }
+
+    // A need the other way round makes a cycle.
+    g.add_edge(package, configure, 1);
+    match toposort(&g) {
+        Ok(_) => println!("still no cycle"),
+        Err(step) => println!("now a cycle, through {}", names(&g, &vec![step])),
+    }
+}

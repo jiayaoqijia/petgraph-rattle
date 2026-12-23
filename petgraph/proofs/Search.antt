@@ -1,0 +1,227 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a search keeps: the marks, the order and the edges that are done. Each lemma takes one step of the search.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.petgraph.specs use AllReach, Done, DoneFrom, Edge, In, Marks, Reach, count, here, step, targets_below
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length,
+    length-append, length-replicate, length-set, replicate, set
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A case split on a test, that keeps the test's value.
+pub split : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+split true on_true _ = on_true refl
+split false _ on_false = on_false refl
+
+-- ---- Bits
+
+pub bit_is : (seen : List Bool) (t : ℕ) (b : Bool) → get_elem? seen t ≡ some b → get_or seen t false ≡ b
+bit_is [] _ _ e = absurd (grind only e)
+bit_is (x ∷ xs) zero b e = grind only e
+bit_is (x ∷ xs) (suc t) b e = bit_is xs t b e
+
+pub count_set : (seen : List Bool) (t : ℕ) → get_or seen t false ≡ false → t < length seen
+    → count (set seen t true) ≡ suc (count seen)
+count_set [] _ _ below = absurd (omega only below)
+count_set (b ∷ rest) zero off _ = grind only off
+count_set (b ∷ rest) (suc t) off below = grind only (count_set rest t off (omega only below))
+
+pub count_le : (seen : List Bool) → count seen ≤ length seen
+count_le [] = omega
+count_le (b ∷ rest) = grind only (count_le rest)
+
+pub count_none : (n : ℕ) → count (replicate n false) ≡ 0
+unfolding replicate
+count_none zero = refl
+count_none (suc n) = grind only (count_none n)
+
+-- A mark stays.
+pub stays : (seen : List Bool) (t v : ℕ) → get_or seen v false ≡ true → get_or (set seen t true) v false ≡ true
+stays seen t v on = split (eqb t v)
+    (λ yes. let same : t ≡ v = grind only yes in
+        let below : t < length seen = rw same (split_on seen v on) in
+        subst (λ x. get_or (set seen t true) x false ≡ true) same (get_or-set_same seen t true false below))
+    (λ nope. let differs : t ≢ v = λ e. absurd (grind only (nope, e)) in
+        get_or-set-ne seen t v true false differs ∙ on)
+  where
+    split_on : (l : List Bool) (i : ℕ) → get_or l i false ≡ true → i < length l
+    split_on [] _ e = absurd (grind only e)
+    split_on (_ ∷ _) zero _ = omega
+    split_on (_ ∷ rest) (suc i) e = omega only (split_on rest i e)
+
+-- ---- The order
+
+pub in_more : (order : List ℕ) (t v : ℕ) → In order v → In (order ++ [ t ]) v
+in_more order t v (k, at) = (k, at_front order [ t ] k (at_bound order k at) ∙ at)
+
+pub in_last : (order : List ℕ) (t : ℕ) → In (order ++ [ t ]) t
+in_last order t = (length order, at_back order [ t ] (length order) 0 (omega) ∙ refl)
+
+-- An index of the longer order is one of the shorter, or the new last.
+pub at_more : (order : List ℕ) (t k v : ℕ) → get_elem? (order ++ [ t ]) k ≡ some v
+    → (get_elem? order k ≡ some v) ⊎ (v ≡ t)
+at_more order t k v at = split (ltb k (length order))
+    (λ lt. let below : k < length order = grind only lt in inl (sym (at_front order [ t ] k below) ∙ at))
+    (λ ge. let past : length order ≤ k = grind only ge in
+        inr (last_is (k - length order) (sym (at_back order [ t ] k (k - length order) (omega only past)) ∙ at)))
+  where
+    last_is : (i : ℕ) → get_elem? [ t ] i ≡ some v → v ≡ t
+    last_is zero e = grind only e
+    last_is (suc _) e = absurd (grind only e)
+
+-- ---- The steps of a search
+
+pub none_marked : (n v : ℕ) → get_or (replicate n false) v false ≡ false
+unfolding replicate
+none_marked zero _ = refl
+none_marked (suc n) zero = refl
+none_marked (suc n) (suc v) = none_marked n v
+
+-- The marks and the order at the start: only `a`.
+pub first_marks : (n a : ℕ) → a < n → Marks (set (replicate n false) a true) [ a ]
+first_marks n a below =
+    let seen = set (replicate n false) a true in
+    let len : a < length (replicate n false) = grind only (below, length-replicate n false) in
+    ( λ v on. split (eqb a v)
+        (λ yes. (0, grind only yes))
+        (λ nope. let differs : a ≢ v = λ e. absurd (grind only (nope, e)) in
+            absurd (grind only (on, get_or-set-ne (replicate n false) a v true false differs, none_marked n v)))
+    , λ k v at. let k_zero : k ≡ 0 = zero_only k v at in
+        let v_is : v ≡ a = grind only (at, k_zero) in
+        subst (λ x. get_or (set (replicate n false) a true) x false ≡ true) (sym v_is)
+            (get_or-set_same (replicate n false) a true false len) )
+  where
+    zero_only : (k v : ℕ) → get_elem? [ a ] k ≡ some v → k ≡ 0
+    zero_only zero _ _ = refl
+    zero_only (suc _) _ e = absurd (grind only e)
+
+pub first_count : (n a : ℕ) → a < n → length [ a ] ≡ count (set (replicate n false) a true)
+first_count n a below =
+    let len : a < length (replicate n false) = grind only (below, length-replicate n false) in
+    sym (count_set (replicate n false) a (none_marked n a) len ∙ ap suc (count_none n))
+
+pub first_reach : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) → AllReach n edges a [ a ]
+first_reach n edges a k v at = subst (λ x. Reach n edges a x) (sym (only_a k v at)) here
+  where
+    only_a : (k v : ℕ) → get_elem? [ a ] k ≡ some v → v ≡ a
+    only_a zero _ e = grind only e
+    only_a (suc _) _ e = absurd (grind only e)
+
+pub first_done : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (order : List ℕ)
+    → Done n edges seen order 0
+first_done _ _ _ _ k _ below _ _ _ = absurd (omega only below)
+
+-- No edge is at `length edges` or later.
+pub done_from_end : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (u j : ℕ)
+    → length edges ≤ j → DoneFrom n edges seen u j
+done_from_end _ edges _ _ _ past i _ _ from at _ =
+    absurd (grind only (at, get_elem?-eq-none edges {n = i} (omega only (past, from))))
+
+-- After the edges of the node at `head`, it is done too.
+pub done_more : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (order : List ℕ) (head u : ℕ)
+    → get_elem? order head ≡ some u → Done n edges seen order head → DoneFrom n edges seen u 0
+    → Done n edges seen order (head + 1)
+done_more n edges seen order head u at done from k u2 below at2 t (i, w, edge, inside) =
+    split (ltb k head)
+      (λ lt. done k u2 (grind only lt) at2 t (i, w, edge, inside))
+      (λ ge. let ge2 : head ≤ k = grind only ge in let k_is : k ≡ head = omega only (below, ge2) in
+          let u_is : u2 ≡ u = grind only (at, at2, k_is) in
+          from i t w (omega) (subst (λ x. get_elem? edges i ≡ some (x, t, w)) u_is edge) inside)
+
+-- The edge at `j` from `u` to `t` marks `t`, and adds it to the order.
+pub mark_step : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order : List ℕ)
+    (head u j t : ℕ) (e : ℕ × ℕ × E)
+    → length seen ≡ n → head < length order → length order ≡ count seen → get_elem? order 0 ≡ some a
+    → get_elem? order head ≡ some u → Marks seen order → AllReach n edges a order → Done n edges seen order head
+    → DoneFrom n edges seen u (suc j) → get_elem? edges j ≡ some e → e.0 ≡ u → e.1 ≡ t → t < n
+    → get_or seen t false ≡ false
+    → (length (set seen t true) ≡ n) × (head < length (order ++ [ t ]))
+      × (length (order ++ [ t ]) ≡ count (set seen t true)) × (get_elem? (order ++ [ t ]) 0 ≡ some a)
+      × (get_elem? (order ++ [ t ]) head ≡ some u) × Marks (set seen t true) (order ++ [ t ])
+      × AllReach n edges a (order ++ [ t ]) × Done n edges (set seen t true) (order ++ [ t ]) head
+      × DoneFrom n edges (set seen t true) u j
+mark_step n edges a seen order head u j t e len below counted first at_head marks reach done from edge source target
+    inside off =
+    let t_below : t < length seen = omega only (len, inside) in
+    let edge_is : get_elem? edges j ≡ some (u, t, e.2) = grind only (edge, source, target) in
+    let head_below : head < length order = below in
+    ( length-set seen t true ∙ len
+    , grind only (below, length-append order [ t ])
+    , grind only (counted, count_set seen t off t_below, length-append order [ t ])
+    , at_front order [ t ] 0 (omega only below) ∙ first
+    , at_front order [ t ] head below ∙ at_head
+    , ( λ v on. split (eqb t v)
+          (λ yes. let same : t ≡ v = grind only yes in subst (λ x. In (order ++ [ t ]) x) same (in_last order t))
+          (λ nope. let differs : t ≢ v = λ eq. absurd (grind only (nope, eq)) in
+              in_more order t v (marks.0 v (sym (get_or-set-ne seen t v true false differs) ∙ on)))
+      , λ k v at. elim (at_more order t k v at) [
+          | inl old ↦ stays seen t v (marks.1 k v old)
+          | inr is_t ↦ subst (λ x. get_or (set seen t true) x false ≡ true) (sym is_t) (get_or-set_same seen t true false t_below)
+        ] )
+    , λ k v at. elim (at_more order t k v at) [
+        | inl old ↦ reach k v old
+        | inr is_t ↦ subst (λ x. Reach n edges a x) (sym is_t) (step (reach head u at_head) (j, e.2, edge_is, inside))
+      ]
+    , λ k u2 k_below at2 t2 arrow.
+        let old : get_elem? order k ≡ some u2 = sym (at_front order [ t ] k (omega only (k_below, below))) ∙ at2 in
+        stays seen t t2 (done k u2 k_below old t2 arrow)
+    , λ i t2 w from_j at2 inside2. split (eqb i j)
+        (λ yes. let t_is : t2 ≡ t = grind only (yes, at2, edge_is) in
+            subst (λ x. get_or (set seen t true) x false ≡ true) (sym t_is) (get_or-set_same seen t true false t_below))
+        (λ nope. let other : i ≢ j = λ eq. absurd (grind only (nope, eq)) in
+            stays seen t t2 (from i t2 w (omega only (from_j, other)) at2 inside2)) )
+
+-- The edge at `j` adds nothing: it is from another node, or to a node that is not one, or to one already marked.
+pub skip_step : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (seen : List Bool) (u j : ℕ) (e : ℕ × ℕ × E)
+    → DoneFrom n edges seen u (suc j) → get_elem? edges j ≡ some e
+    → (e.0 ≢ u) ⊎ (n ≤ e.1) ⊎ (get_or seen e.1 false ≡ true)
+    → DoneFrom n edges seen u j
+skip_step n edges seen u j e from edge why i t w from_j at inside = split (eqb i j)
+    (λ yes. let same : e ≡ (u, t, w) = grind only (yes, at, edge) in
+        elim why [
+          | inl other ↦ absurd (other (ap (λ x. x.0) same))
+          | inr (inl past) ↦ absurd (omega only (past, inside, ap (λ x. x.1) same))
+          | inr (inr on) ↦ subst (λ x. get_or seen x false ≡ true) (ap (λ x. x.1) same) on
+        ])
+    (λ nope. let other : i ≢ j = λ eq. absurd (grind only (nope, eq)) in from i t w (omega only (from_j, other)) at inside)
+
+-- ---- The end of a search
+
+-- If the marks are closed under the edges, each node that can be reached is marked.
+pub reach_marked : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool)
+    → get_or seen a false ≡ true
+    → ((u t : ℕ) → get_or seen u false ≡ true → Edge n edges u t → get_or seen t false ≡ true)
+    → (v : ℕ) → Reach n edges a v → get_or seen v false ≡ true
+reach_marked n edges a seen start closed _ here = start
+reach_marked n edges a seen start closed v (step {u} r arrow) = closed u v (reach_marked n edges a seen start closed u r) arrow
+
+pub search_complete : {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) (seen : List Bool) (order : List ℕ)
+    → get_elem? order 0 ≡ some a → Marks seen order → Done n edges seen order (length order)
+    → (v : ℕ) → Reach n edges a v → In order v
+search_complete n edges a seen order first marks done v r =
+    let start : get_or seen a false ≡ true = marks.1 0 a first in
+    let closed = λ (u t : ℕ) (on : get_or seen u false ≡ true) (arrow : Edge n edges u t).
+        let (k, at) = marks.0 u on in done k u (at_bound order k at) at t arrow in
+    marks.0 v (reach_marked n edges a seen start closed v r)
+
+pub head_below : (seen : List Bool) (order : List ℕ) (head n : ℕ) → head < length order
+    → length order ≡ count seen → length seen ≡ n → n - (head + 1) < n - head
+head_below seen order head n below counted len = omega only (below, counted, len, count_le seen)
+
+-- The edge that `ends` read.
+pub edge_of : {E : Type 0} (edges : List (ℕ × ℕ × E)) (j : ℕ) (r : ℕ × ℕ) (o : Option (ℕ × ℕ × E))
+    → get_elem? edges j ≡ o → elim o [ | none ↦ ⊥ | some edge ↦ r ≡ (edge.0, edge.1) ]
+    → (e : ℕ × ℕ × E) × (get_elem? edges j ≡ some e) × (r.0 ≡ e.0) × (r.1 ≡ e.1)
+edge_of _ _ _ none _ h = absurd h
+edge_of _ _ r (some e) at h = (e, at, ap (λ p. p.0) h, ap (λ p. p.1) h)
+
+-- The targets of one more edge.
+pub targets_at : {E : Type 0} (a : ℕ) (edges : List (ℕ × ℕ × E)) (j : ℕ) (e : ℕ × ℕ × E)
+    → get_elem? edges j ≡ some e → targets_below a edges (suc j) ≡ cond (eqb e.0 a) [ e.1 ] [] ++ targets_below a edges j
+targets_at a edges j e at = ap (λ o. elim o [ | none ↦ [] | some edge ↦ cond (eqb edge.0 a) [ edge.1 ] [] ] ++ targets_below a edges j) at

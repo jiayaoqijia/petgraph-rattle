@@ -1,0 +1,405 @@
+// Copyright 2026 The petgraph-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The searches of `petgraph::algo` and `petgraph::visit`, on a `Graph`.
+
+use crate::{Graph, NodeIndex};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// The nodes that can be reached from `start`, in the order in which the crate's `Bfs` visits them: by levels, and the
+/// neighbors of a node in the order of `neighbors`. Each one is there once. It panics if `start` is not a node.
+pub fn bfs<N, E>(g: &Graph<N, E>, start: NodeIndex) -> Vec<NodeIndex>
+    ensures sound { (k v : ℕ) → specs.get_elem? result k ≡ Some v → specs.Reach (length g.now.0) g.now.1 start v }
+    ensures complete { (v : ℕ) → specs.Reach (length g.now.0) g.now.1 start v → specs.In result v }
+    ensures inside { start < length g.now.0 }
+    panics_only_if { length g.now.0 ≤ start }
+{
+    let n = g.node_count();
+    assert!(start.index() < n, "the start is not a node");
+    let mut seen = vec![false; n];
+    seen[start.index()] = true;
+    let mut order = vec![start];
+    let mut head = 0;
+    while head < order.len() {
+        let u = order[head].index();
+        let mut p = g.head(u, false);
+        while p != 0 {
+            let j = p - 1;
+            let (s, t) = g.ends(j);
+            if s == u && t < n && !seen[t] {
+                seen[t] = true;
+                order.push(NodeIndex::new(t));
+            }
+            p = g.after(j, false);
+        }
+        head += 1;
+    }
+    order
+}
+
+/// The nodes that can be reached from `start`, in the order in which the crate's `Dfs` visits them: it takes the last
+/// node from a stack, and if it is new, puts each of its neighbors that is new on the stack, in the order of
+/// `neighbors`. Each node is there once. It panics if `start` is not a node.
+pub fn dfs<N, E>(g: &Graph<N, E>, start: NodeIndex) -> Vec<NodeIndex>
+    ensures sound { (k v : ℕ) → specs.get_elem? result k ≡ Some v → specs.Reach (length g.now.0) g.now.1 start v }
+    ensures complete { (v : ℕ) → specs.Reach (length g.now.0) g.now.1 start v → specs.In result v }
+    ensures inside { start < length g.now.0 }
+    panics_only_if { length g.now.0 ≤ start }
+{
+    let n = g.node_count();
+    assert!(start.index() < n, "the start is not a node");
+    let mut seen = vec![false; n];
+    let mut order: Vec<NodeIndex> = Vec::new();
+    let mut stack = vec![start.index()];
+    'visit: loop {
+        let u = match stack.pop() {
+            Some(u) => u,
+            None => break,
+        };
+        if !seen[u] {
+            seen[u] = true;
+            order.push(NodeIndex::new(u));
+            let mut p = g.head(u, false);
+            'edges: while p != 0 {
+                let j = p - 1;
+                let (s, t) = g.ends(j);
+                if s == u && t < n && !seen[t] {
+                    stack.push(t);
+                }
+                p = g.after(j, false);
+            }
+        }
+    }
+    order
+}
+
+/// Whether there is a path from `from` to `to`, as the crate's `has_path_connecting` says. A node has a path to
+/// itself. It panics if `from` is not a node.
+pub fn has_path_connecting<N, E>(g: &Graph<N, E>, from: NodeIndex, to: NodeIndex) -> bool
+    ensures path { result ≡ true → specs.Reach (length g.now.0) g.now.1 from to }
+    ensures none { result ≡ false → specs.Reach (length g.now.0) g.now.1 from to → ⊥ }
+    panics_only_if { length g.now.0 ≤ from }
+{
+    let order = dfs(g, from);
+    let mut k = 0;
+    while k < order.len() {
+        if order[k] == to {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+// ---- Topological order
+
+/// Whether bit `i` is set. A bit past the end counts as set.
+fn bit(bits: &Vec<bool>, i: usize) -> bool {
+    if i < bits.len() {
+        bits[i]
+    } else {
+        true
+    }
+}
+
+/// Sets bit `i`, if there is one.
+fn mark(bits: &mut Vec<bool>, i: usize) {
+    if i < bits.len() {
+        bits[i] = true;
+    }
+}
+
+/// The nodes in an order in which each edge goes forward, found as the crate's `toposort` finds it: by the order in
+/// which a depth-first search finishes the nodes, reversed. `Err` holds a node of a cycle, the same one the crate
+/// names. The order that `Ok` holds is checked before it is returned, and the check is what is proved: it has each
+/// node once, and each edge goes from a node to one later in it. That `Err` comes only from a cycle is tested, and
+/// so is that the search ends.
+#[partial]
+pub fn toposort<N, E>(g: &Graph<N, E>) -> Result<Vec<NodeIndex>, NodeIndex>
+    ensures ok { (order : List ℕ) → result ≡ Ok order → specs.Topo (length g.now.0) g.now.1 order }
+{
+    let n = g.node_count();
+    let m = g.edge_count();
+    let mut discovered = vec![false; n];
+    let mut finished = vec![false; n];
+    let mut finish: Vec<usize> = Vec::new();
+    let mut i = 0;
+    'roots: while i < n {
+        if !bit(&discovered, i) {
+            let mut stack = vec![i];
+            'walk: loop {
+                let nx = match stack.last() {
+                    Some(x) => *x,
+                    None => break,
+                };
+                if !bit(&discovered, nx) {
+                    mark(&mut discovered, nx);
+                    let mut p = g.head(nx, false);
+                    'succ: while p != 0 {
+                        let j = p - 1;
+                        let (s, t) = g.ends(j);
+                        if s == nx {
+                            if t == nx {
+                                return Err(NodeIndex::new(nx));
+                            }
+                            if !bit(&discovered, t) {
+                                stack.push(t);
+                            }
+                        }
+                        p = g.after(j, false);
+                    }
+                } else {
+                    stack.pop();
+                    if !bit(&finished, nx) {
+                        mark(&mut finished, nx);
+                        finish.push(nx);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    // The finish order reversed, and where each node is in it.
+    let len = finish.len();
+    if len != n {
+        return Err(NodeIndex::new(0));
+    }
+    let mut pos = vec![n; n];
+    let mut order: Vec<NodeIndex> = Vec::new();
+    let mut k = 0;
+    'place: while k < len {
+        let v = finish[len - 1 - k];
+        if v >= n {
+            return Err(NodeIndex::new(0));
+        }
+        if pos[v] != n {
+            return Err(NodeIndex::new(0));
+        }
+        pos[v] = k;
+        order.push(NodeIndex::new(v));
+        k += 1;
+    }
+
+    // As the crate does: a search backward from each node in turn finds a cycle if it reaches a node not yet found.
+    let mut found = vec![false; n];
+    let mut r = 0;
+    'starts: while r < n {
+        let mut back = vec![order[r].index()];
+        let mut cycle = false;
+        'reverse: loop {
+            let x = match back.pop() {
+                Some(x) => x,
+                None => break,
+            };
+            if !bit(&found, x) {
+                mark(&mut found, x);
+                let mut p = g.head(x, true);
+                'pred: while p != 0 {
+                    let j = p - 1;
+                    let (s, t) = g.ends(j);
+                    if t == x && !bit(&found, s) {
+                        back.push(s);
+                    }
+                    p = g.after(j, true);
+                }
+                if cycle {
+                    return Err(NodeIndex::new(x));
+                }
+                cycle = true;
+            }
+        }
+        r += 1;
+    }
+
+    // The check: each edge goes forward.
+    let mut e = 0;
+    'check: while e < m {
+        let (s, t) = g.ends(e);
+        if s >= n || t >= n {
+            return Err(NodeIndex::new(0));
+        }
+        if pos[s] >= pos[t] {
+            return Err(NodeIndex::new(s));
+        }
+        e += 1;
+    }
+    Ok(order)
+}
+
+// ---- Shortest paths
+
+/// `d + w`, or the largest `u64` if that is larger.
+fn add_capped(d: u64, w: u64) -> u64
+    ensures { result ≡ min (d + w) (2 ^ 64 - 1) }
+{
+    if d > u64::MAX - w {
+        u64::MAX
+    } else {
+        d + w
+    }
+}
+
+/// Lowers the distance to the target of the edge at `j`, if the edge gives a shorter one. It says whether it did.
+fn relax<N>(g: &Graph<N, u64>, start: usize, dist: &mut Vec<Option<u64>>, j: usize) -> bool
+    requires { j < length g.now.1 }
+    requires { length dist.old ≡ length g.now.0 }
+    requires { specs.Witnessed (length g.now.0) g.now.1 start dist.old }
+    requires { specs.get_elem? dist.old start ≡ Some (Some 0) }
+    ensures { length dist.new ≡ length g.now.0 }
+    ensures { specs.Witnessed (length g.now.0) g.now.1 start dist.new }
+    ensures { specs.get_elem? dist.new start ≡ Some (Some 0) }
+    ensures { result ≡ false → dist.new ≡ dist.old × specs.RelaxedAt (length g.now.0) g.now.1 dist.old j }
+{
+    let n = dist.len();
+    let (s, t) = g.ends(j);
+    if s >= n || t >= n {
+        return false;
+    }
+    let d = match dist[s] {
+        Some(d) => d,
+        None => return false,
+    };
+    let nd = add_capped(d, *g.weight_at(j));
+    let better = match dist[t] {
+        None => true,
+        Some(old) => nd < old,
+    };
+    if !better {
+        return false;
+    }
+    dist[t] = Some(nd);
+    true
+}
+
+/// `n` times `None`.
+fn nones(n: usize) -> Vec<Option<u64>>
+    ensures { result ≡ specs.nones n }
+{
+    let mut list = Vec::new();
+    let mut i = 0;
+    'fill: while i < n {
+        list.push(None);
+        i += 1;
+    }
+    list
+}
+
+/// The length of a shortest path from `start` to each node, or `None` for a node that no path reaches, as the crate's
+/// `dijkstra` gives them, with the edge weights as costs. A path whose cost is past `u64::MAX` costs `u64::MAX`.
+/// After Dijkstra's search, a pass over the edges checks that none gives a shorter path, and repeats until none does;
+/// the passes are what is proved. That one pass is enough, and that they end, is tested. It panics if `start` is not
+/// a node.
+#[partial]
+pub fn dijkstra<N>(g: &Graph<N, u64>, start: NodeIndex) -> Vec<Option<u64>>
+    ensures size { length result ≡ length g.now.0 }
+    ensures witness { specs.Witnessed (length g.now.0) g.now.1 start result }
+    ensures least {
+        (v c : ℕ) → specs.Cost (length g.now.0) g.now.1 start v c
+        → (d : ℕ) × (specs.get_elem? result v ≡ Some (Some d)) × (d ≤ c)
+    }
+    panics_only_if { length g.now.0 ≤ start }
+{
+    let n = g.node_count();
+    assert!(start.index() < n, "the start is not a node");
+    let a = start.index();
+    let m = g.edge_count();
+    let mut dist = nones(n);
+    dist[a] = Some(0);
+    let mut done = vec![false; n];
+    let mut heap: BinaryHeap<Reverse<u128>> = BinaryHeap::new();
+    heap.push(Reverse(a as u128));
+    'rounds: loop {
+        let top = match heap.pop() {
+            Some(Reverse(key)) => key,
+            None => break,
+        };
+        let v = (top % 18446744073709551616) as usize;
+        let d = (top / 18446744073709551616) as u64;
+        if v < n && !done[v] && dist[v] == Some(d) {
+            done[v] = true;
+            let mut p = g.head(v, false);
+            'out: while p != 0 {
+                let j = p - 1;
+                if relax(g, a, &mut dist, j) {
+                    let (_, t) = g.ends(j);
+                    if t < n {
+                        match dist[t] {
+                            Some(dt) => heap.push(Reverse((dt as u128) * 18446744073709551616 + (t as u128))),
+                            None => {}
+                        }
+                    }
+                }
+                p = g.after(j, false);
+            }
+        }
+    }
+    'passes: loop {
+        let mut changed = false;
+        let mut j = 0;
+        'pass: while j < m {
+            if relax(g, a, &mut dist, j) {
+                changed = true;
+            }
+            j += 1;
+        }
+        if !changed {
+            break;
+        }
+    }
+    dist
+}
+
+// ---- Connected components
+
+/// The entry at `i`, or `i` past the end.
+fn parent_of(parent: &Vec<usize>, i: usize) -> usize {
+    if i < parent.len() {
+        parent[i]
+    } else {
+        i
+    }
+}
+
+/// The root of `x`'s set.
+#[partial]
+fn root(parent: &Vec<usize>, x: usize) -> usize {
+    let mut x = x;
+    'up: loop {
+        let p = parent_of(parent, x);
+        if p == x {
+            return x;
+        }
+        x = p;
+    }
+}
+
+/// The number of connected components, with each edge taken both ways, as the crate's `connected_components` counts
+/// them. This one is only tested.
+#[partial]
+pub fn connected_components<N, E>(g: &Graph<N, E>) -> usize {
+    let n = g.node_count();
+    let m = g.edge_count();
+    let mut parent: Vec<usize> = Vec::new();
+    let mut i = 0;
+    'fill: while i < n {
+        parent.push(i);
+        i += 1;
+    }
+    let mut count = n;
+    let mut j = 0;
+    'join: while j < m {
+        let (s, t) = g.ends(j);
+        let a = root(&parent, s);
+        let b = root(&parent, t);
+        if a != b && count > 0 {
+            if a < parent.len() {
+                parent[a] = b;
+            }
+            count -= 1;
+        }
+        j += 1;
+    }
+    count
+}

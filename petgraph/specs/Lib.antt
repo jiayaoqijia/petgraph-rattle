@@ -1,0 +1,181 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the methods of a graph and its searches give. A graph is the list of the weights of its nodes and the list of
+-- its edges, each one as (source, target, weight). A node is an index into the first list.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, replicate
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from std.Logic use ◌⊎◌
+from RattleGenerated.Prelude use min, ◌^◌
+from Rattle.petgraph.types use Direction, Incoming, Outgoing
+
+pub from native.List use get_elem?, get_or, set
+pub from Rattle.std.specs.Collections.BTree use seen
+
+-- The target of the edge at `j` if its source is `a`, as a list of none or one.
+abbrev pub target_of : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → ℕ → List ℕ
+target_of a edges j = elim (get_elem? edges j) [ | none ↦ [] | some edge ↦ cond (eqb edge.0 a) [ edge.1 ] [] ]
+
+-- The targets of the edges from `a` among the first `n` edges, from the newest.
+abbrev pub targets_below : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → ℕ → List ℕ
+targets_below _ _ zero = []
+targets_below a edges (suc n) = target_of a edges n ++ targets_below a edges n
+
+abbrev pub neighbors : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List ℕ
+neighbors a edges = targets_below a edges (length edges)
+
+-- Whether the edge at `j` goes from `a` to `b`.
+abbrev pub joins : {E : Type 0} → ℕ → ℕ → List (ℕ × ℕ × E) → ℕ → Bool
+joins a b edges j = elim (get_elem? edges j) [ | none ↦ false | some edge ↦ eqb edge.0 a && eqb edge.1 b ]
+
+-- The newest edge from `a` to `b` among the first `n`.
+abbrev pub last_edge_below : {E : Type 0} → ℕ → ℕ → List (ℕ × ℕ × E) → ℕ → Option ℕ
+last_edge_below _ _ _ zero = none
+last_edge_below a b edges (suc n) = cond (joins a b edges n) (some n) (last_edge_below a b edges n)
+
+abbrev pub last_edge : {E : Type 0} → ℕ → ℕ → List (ℕ × ℕ × E) → Option ℕ
+last_edge a b edges = last_edge_below a b edges (length edges)
+
+-- ---- The lists of edges at each node, as the crate keeps them
+
+-- Whether a list follows the targets of the edges.
+abbrev pub incoming : Direction → Bool
+incoming Outgoing = false
+incoming Incoming = true
+
+-- Whether the edge at `j` has `a` at its end: its source (`incoming` false) or its target (true).
+abbrev pub hits : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → ℕ → Bool
+hits incoming a edges j = elim (get_elem? edges j) [ | none ↦ false | some edge ↦ eqb (cond incoming edge.1 edge.0) a ]
+
+-- The newest edge below `k` with `a` at that end, as its index plus 1, or 0 if there is none.
+abbrev pub newest_below : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → ℕ → ℕ
+newest_below _ _ _ zero = 0
+newest_below incoming a edges (suc k) = cond (hits incoming a edges k) (suc k) (newest_below incoming a edges k)
+
+-- The end of `edge` that its list at the node follows.
+abbrev pub end_of : {E : Type 0} → Bool → ℕ × ℕ × E → ℕ
+end_of incoming edge = cond incoming edge.1 edge.0
+
+-- The other ends of the edges below `k` with `a` at that end, from the newest.
+abbrev pub ends_below : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → ℕ → List ℕ
+ends_below _ _ _ zero = []
+ends_below incoming a edges (suc k) = elim (get_elem? edges k) [ | none ↦ ends_below incoming a edges k
+    | some edge ↦ cond (eqb (end_of incoming edge) a) [ end_of (not incoming) edge ] [] ++ ends_below incoming a edges k ]
+
+-- The edges below `k` with `a` at that end, from the newest.
+abbrev pub ids_below : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → ℕ → List ℕ
+ids_below _ _ _ zero = []
+ids_below incoming a edges (suc k) = cond (hits incoming a edges k) [ k ] [] ++ ids_below incoming a edges k
+
+-- As a number with 0 for none, and as an option.
+abbrev pub decode : ℕ → Option ℕ
+decode zero = none
+decode (suc j) = some j
+
+-- `first` has the newest edge at each of the `n` nodes, and `next` at each edge the one before it at the same node.
+abbrev pub Wired : {E : Type 0} → Bool → ℕ → List (ℕ × ℕ × E) → List ℕ → List ℕ → Type 0
+Wired {E = E} incoming n edges first next = (length first ≡ n) × (length next ≡ length edges)
+    × ((a : ℕ) → a < n → get_or first a 0 ≡ newest_below incoming a edges (length edges))
+    × ((j : ℕ) (edge : ℕ × ℕ × E) → get_elem? edges j ≡ some edge
+        → get_or next j 0 ≡ newest_below incoming (end_of incoming edge) edges j)
+
+-- Each edge goes between two of the `n` nodes.
+abbrev pub Inside : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → Type 0
+Inside {E = E} n edges = (j : ℕ) (edge : ℕ × ℕ × E) → get_elem? edges j ≡ some edge → (edge.0 < n) × (edge.1 < n)
+
+-- ---- Paths
+
+-- An edge from `u` to `v`, where `v` is one of the `n` nodes.
+abbrev pub Edge : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → ℕ → ℕ → Type 0
+Edge {E = E} n edges u v = (j : ℕ) × (w : E) × (get_elem? edges j ≡ some (u, v, w)) × (v < n)
+
+-- `v` can be reached from `a` along edges, in none or more steps.
+pub data Reach {E : Type 0} (n : ℕ) (edges : List (ℕ × ℕ × E)) (a : ℕ) : ℕ → Type 0 where
+  here : Reach n edges a a
+  step : {u v : ℕ} → Reach n edges a u → Edge n edges u v → Reach n edges a v
+
+-- `v` is in the list.
+abbrev pub In : List ℕ → ℕ → Type 0
+In list v = (k : ℕ) × (get_elem? list k ≡ some v)
+
+-- ---- What a search keeps
+
+-- How many bits are 1.
+abbrev pub count : List Bool → ℕ
+count [] = 0
+count (b ∷ rest) = cond b 1 0 + count rest
+
+-- The nodes marked in `seen` are those in `order`.
+abbrev pub Marks : List Bool → List ℕ → Type 0
+Marks seen order = ((v : ℕ) → get_or seen v false ≡ true → In order v)
+    × ((k v : ℕ) → get_elem? order k ≡ some v → get_or seen v false ≡ true)
+
+-- Each node in `order` can be reached from `a`.
+abbrev pub AllReach : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → ℕ → List ℕ → Type 0
+AllReach {E = E} n edges a order = (k v : ℕ) → get_elem? order k ≡ some v → Reach n edges a v
+
+-- Each edge from the first `head` nodes of `order` goes to a node marked in `seen`.
+abbrev pub Done : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List Bool → List ℕ → ℕ → Type 0
+Done {E = E} n edges seen order head =
+    (k u : ℕ) → k < head → get_elem? order k ≡ some u → (t : ℕ) → Edge n edges u t → get_or seen t false ≡ true
+
+-- Each edge at `j` or later from `u` goes to a node marked in `seen`.
+abbrev pub DoneFrom : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List Bool → ℕ → ℕ → Type 0
+DoneFrom {E = E} n edges seen u j =
+    (i t : ℕ) (w : E) → j ≤ i → get_elem? edges i ≡ some (u, t, w) → t < n → get_or seen t false ≡ true
+
+-- Each node of `stack` is one of the `n`.
+abbrev pub Nodes : ℕ → List ℕ → Type 0
+Nodes n stack = (k v : ℕ) → get_elem? stack k ≡ some v → v < n
+
+-- Each edge from the first `h` nodes of `order` goes to a node marked in `seen`, or to one in `stack`.
+abbrev pub Covered : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List Bool → List ℕ → List ℕ → ℕ → Type 0
+Covered {E = E} n edges seen order stack h =
+    (k u : ℕ) → k < h → get_elem? order k ≡ some u → (t : ℕ) → Edge n edges u t
+    → (get_or seen t false ≡ true) ⊎ In stack t
+
+-- Each edge at `j` or later from `u` goes to a node marked in `seen`, or to one in `stack`.
+abbrev pub CoveredFrom : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List Bool → List ℕ → ℕ → ℕ → Type 0
+CoveredFrom {E = E} n edges seen stack u j =
+    (i t : ℕ) (w : E) → j ≤ i → get_elem? edges i ≡ some (u, t, w) → t < n → (get_or seen t false ≡ true) ⊎ In stack t
+
+-- ---- Orders
+
+-- `order` has each of the `n` nodes once, and each edge goes from a node to one later in it.
+abbrev pub Topo : {E : Type 0} → ℕ → List (ℕ × ℕ × E) → List ℕ → Type 0
+Topo {E = E} n edges order = (length order ≡ n)
+    × ((k v : ℕ) → get_elem? order k ≡ some v → v < n)
+    × ((i j v : ℕ) → get_elem? order i ≡ some v → get_elem? order j ≡ some v → i ≡ j)
+    × ((i j s t k : ℕ) (w : E) → get_elem? order i ≡ some s → get_elem? order j ≡ some t
+        → get_elem? edges k ≡ some (s, t, w) → i < j)
+
+-- ---- Costs
+
+-- A path from `a` to `v` whose weights add up to `c`.
+pub data Cost (n : ℕ) (edges : List (ℕ × ℕ × ℕ)) (a : ℕ) : ℕ → ℕ → Type 0 where
+  start : Cost n edges a a 0
+  next : {u v c w : ℕ} → Cost n edges a u c → (j : ℕ) → get_elem? edges j ≡ some (u, v, w) → v < n
+    → Cost n edges a v (c + w)
+
+-- Each distance is the cost of a path, capped at the largest `u64`.
+abbrev pub Witnessed : ℕ → List (ℕ × ℕ × ℕ) → ℕ → List (Option ℕ) → Type 0
+Witnessed n edges a dist = (v d : ℕ) → get_elem? dist v ≡ some (some d)
+    → (c : ℕ) × Cost n edges a v c × (d ≡ min c (2 ^ 64 - 1))
+
+-- The edge at `j` gives no shorter distance to its target.
+abbrev pub RelaxedAt : ℕ → List (ℕ × ℕ × ℕ) → List (Option ℕ) → ℕ → Type 0
+RelaxedAt n edges dist j = (s t w d : ℕ) → get_elem? edges j ≡ some (s, t, w) → t < n
+    → get_elem? dist s ≡ some (some d) → (d2 : ℕ) × (get_elem? dist t ≡ some (some d2)) × (d2 ≤ min (d + w) (2 ^ 64 - 1))
+
+-- `n` times `none`.
+abbrev pub nones : ℕ → List (Option ℕ)
+nones n = replicate n none
+
+-- Where each node of `order` is, as `pos` says.
+abbrev pub Placed : ℕ → List ℕ → List ℕ → ℕ → Type 0
+Placed n order pos k = (i v : ℕ) → i < k → get_elem? order i ≡ some v → (v < n) × (get_or pos v n ≡ i)

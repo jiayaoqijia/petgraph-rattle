@@ -1,0 +1,307 @@
+-- Copyright 2026 The petgraph-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for the methods of a graph that keep or read its lists of edges.
+from RattleGenerated.Prelude use ThisTarget
+mod Graph ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.petgraph.crate.needs use
+    impl-Graph-N-E-add_node-invariant_of-self-goal, impl-Graph-N-E-add_edge-invariant_of-self-goal,
+    impl-Graph-N-E-head-returns-then-a-len-goal, impl-Graph-N-E-head-returns-goal, impl-Graph-N-E-after-returns-goal
+from Rattle.petgraph.crate.needs use
+    impl-Graph-N-E-edge_weight_mut-invariant_of-self-goal, impl-Graph-N-E-next_edge-returns-then-e-len-goal,
+    impl-Graph-N-E-neighbors_directed-ends-s-requires-goal, impl-Graph-N-E-neighbors_directed-after-p-requires-goal,
+    impl-Graph-N-E-neighbors_directed-walk-preserved-goal, impl-Graph-N-E-neighbors_directed-walk-smaller-goal,
+    impl-Graph-N-E-neighbors_directed-returns-goal, impl-Graph-N-E-neighbors-returns-goal,
+    impl-Graph-N-E-edges_directed-after-p-requires-goal, impl-Graph-N-E-edges_directed-walk-preserved-goal,
+    impl-Graph-N-E-edges_directed-walk-smaller-goal, impl-Graph-N-E-edges_directed-returns-goal,
+    impl-Graph-N-E-find_edge-ends-t-requires-goal, impl-Graph-N-E-find_edge-after-p-requires-goal,
+    impl-Graph-N-E-find_edge-walk-preserved-goal, impl-Graph-N-E-find_edge-walk-smaller-goal,
+    impl-Graph-N-E-find_edge-returns-then-t-b-goal, impl-Graph-N-E-find_edge-returns-goal
+from Rattle.core.specs.Sequences.Slice use GetsOr, IsKept, LendsAt
+from Rattle.petgraph.crate.proofs.Lists use Kept, kept_agree, set_agree, find_on, kept_edge, kept_node, last_none, newest_le, newest_outside, read_first,
+    read_next, targets_are, walk_at, walk_done, walk_done_ids, walk_edge, walk_end, walk_ends, walk_ids
+from Rattle.petgraph.specs use end_of, ends_below, ids_below, last_edge_below, newest_below
+from RattleGenerated.Prelude use inl, inr
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-none, length, set
+from std.Bool use cond, not
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Graph-N-E-add_node-invariant_of-self {𝓁} : impl-Graph-N-E-add_node-invariant_of-self-goal {𝓁}
+impl-Graph-N-E-add_node-invariant_of-self generics known =
+    rw (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value) record {
+      wired = kept_node known.fields_of-self.nodes known.fields_of-self.edges known.fields_of-self.out_first
+         known.fields_of-self.out_next known.fields_of-self.in_first known.fields_of-self.in_next known.args.weight
+         known.invariant_of-self.wired }
+
+pub impl-Graph-N-E-add_edge-invariant_of-self {𝓁} : impl-Graph-N-E-add_edge-invariant_of-self-goal {𝓁}
+impl-Graph-N-E-add_edge-invariant_of-self generics known =
+    let a = known.fields_of-a.field-0 in
+    let b = known.fields_of-b.field-0 in
+    let self = known.fields_of-self in
+    let m = length self.edges in
+    let mi : known.len-index.result ≡ m = grind (known.len-index.ensures.value) in
+    let of_is : known.borrow-deref_mut.new ≡ set self.out_first a (m + 1) =
+        grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after, mi) in
+    let if_is : known.borrow-deref_mut-2.new ≡ set self.in_first b (m + 1) =
+        grind (known.end-value-2, known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, mi) in
+    let ho : get_elem? self.out_first a ≡ some known.element-value.value =
+        grind (known.element-value.is, known.deref-out_head.ensures.value) in
+    let hi : get_elem? self.in_first b ≡ some known.element-value-2.value =
+        grind (known.element-value-2.is, known.deref-in_head.ensures.value) in
+    let sa : a < length self.nodes = grind (known.assert!if-a-n.is, known.len-n.ensures.value) in
+    let sb : b < length self.nodes = grind (known.assert!if-b-n-then-a-n.is, known.len-n.ensures.value) in
+    rw (of_is, if_is, known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value) record {
+      wired = kept_edge self.nodes self.edges self.out_first self.out_next self.in_first self.in_next a b known.args.weight
+         known.element-value.value known.element-value-2.value known.invariant_of-self.wired sa sb ho hi }
+
+pub impl-Graph-N-E-head-returns-then-a-len {𝓁} : impl-Graph-N-E-head-returns-then-a-len-goal {𝓁}
+impl-Graph-N-E-head-returns-then-a-len generics known =
+    let self = known.fields_of-self in
+    let past : length self.nodes ≤ known.args.a = grind (known.if-a-len.is, known.len.ensures.value) in
+    rw known.fields_of-self.is
+      (sym (newest_outside known.args.incoming (length self.nodes) known.args.a self.edges (length self.edges)
+         known.invariant_of-self.wired.0 past))
+
+pub impl-Graph-N-E-head-returns {𝓁} : impl-Graph-N-E-head-returns-goal {𝓁}
+impl-Graph-N-E-head-returns generics known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self.wired in
+    let lt : known.args.a < length self.nodes = grind (known.if-a-len.is, known.len.ensures.value) in
+    rw known.fields_of-self.is (elim known.if-incoming.branch [
+      | inl way ↦
+          let at : get_elem? self.in_first known.args.a ≡ some way.element-value.value =
+              grind (way.element-value.is, way.deref.ensures.value) in
+          way.value-is ∙ subst (λ i. way.element-value.value ≡ newest_below i known.args.a self.edges (length self.edges))
+            (sym way.if-incoming.is)
+            (read_first true (length self.nodes) self.edges self.in_first self.in_next known.args.a way.element-value.value
+               inv.2 lt at)
+      | inr way ↦
+          let at : get_elem? self.out_first known.args.a ≡ some way.element-value.value =
+              grind (way.element-value.is, way.deref-else-incoming.ensures.value) in
+          way.value-is ∙ subst (λ i. way.element-value.value ≡ newest_below i known.args.a self.edges (length self.edges))
+            (sym way.if-incoming.is)
+            (read_first false (length self.nodes) self.edges self.out_first self.out_next known.args.a way.element-value.value
+               inv.1 lt at)
+    ])
+
+pub impl-Graph-N-E-after-returns {𝓁} : impl-Graph-N-E-after-returns-goal {𝓁}
+impl-Graph-N-E-after-returns generics known =
+    let self = known.fields_of-self in
+    let inv = known.invariant_of-self.wired in
+    let lt : known.args.e < length self.edges = grind (known.requires, known.fields_of-self.is) in
+    rw known.fields_of-self.is (elim known.if-incoming.branch [
+      | inl way ↦
+          let at : get_elem? self.in_next known.args.e ≡ some way.element-value.value =
+              grind (way.element-value.is, way.deref.ensures.value) in
+          rw way.value-is (subst (λ i. elim (get_elem? self.edges known.args.e) [ | none ↦ ⊥
+                | some edge ↦ way.element-value.value ≡ newest_below i (end_of i edge) self.edges known.args.e ])
+            (sym way.if-incoming.is)
+            (read_next true (length self.nodes) self.edges self.in_first self.in_next known.args.e way.element-value.value
+               inv.2 lt at))
+      | inr way ↦
+          let at : get_elem? self.out_next known.args.e ≡ some way.element-value.value =
+              grind (way.element-value.is, way.deref-else-incoming.ensures.value) in
+          rw way.value-is (subst (λ i. elim (get_elem? self.edges known.args.e) [ | none ↦ ⊥
+                | some edge ↦ way.element-value.value ≡ newest_below i (end_of i edge) self.edges known.args.e ])
+            (sym way.if-incoming.is)
+            (read_next false (length self.nodes) self.edges self.out_first self.out_next known.args.e way.element-value.value
+               inv.1 lt at))
+    ])
+
+pub impl-Graph-N-E-next_edge-returns-then-e-len {𝓁} : impl-Graph-N-E-next_edge-returns-then-e-len-goal {𝓁}
+impl-Graph-N-E-next_edge-returns-then-e-len generics known =
+    let self = known.fields_of-self in
+    let past : length self.edges ≤ known.fields_of-e.field-0 = grind (known.if-e-len.is, known.len.ensures.value) in
+    rw (known.fields_of-self.is, known.fields_of-e.is, get_elem?-eq-none self.edges {n = known.fields_of-e.field-0} past) refl
+
+-- ---- The walks along a list
+
+pub impl-Graph-N-E-neighbors_directed-ends-s-requires {𝓁} : impl-Graph-N-E-neighbors_directed-ends-s-requires-goal {𝓁}
+impl-Graph-N-E-neighbors_directed-ends-s-requires generics known =
+    let inv = known.walk.invariant in
+    (walk_at known.is_incoming-incoming.result known.args.a known.args.self.now.1 inv.0 known.walk.p known.e.result inv.2
+       known.walk-test.is known.e.is).1
+
+pub impl-Graph-N-E-neighbors_directed-after-p-requires {𝓁} : impl-Graph-N-E-neighbors_directed-after-p-requires-goal {𝓁}
+impl-Graph-N-E-neighbors_directed-after-p-requires generics known =
+    let inv = known.walk.invariant in
+    (walk_at known.is_incoming-incoming.result known.args.a known.args.self.now.1 inv.0 known.walk.p known.e.result inv.2
+       known.walk-test.is known.e.is).1
+
+pub impl-Graph-N-E-neighbors_directed-walk-preserved {𝓁} : impl-Graph-N-E-neighbors_directed-walk-preserved-goal {𝓁}
+impl-Graph-N-E-neighbors_directed-walk-preserved generics known =
+    let edges = known.args.self.now.1 in
+    let inc = known.is_incoming-incoming.result in
+    let inv = known.walk.invariant in
+    let found = walk_edge inc known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let st : known.ends-s.result ≡ (x.0, x.1) =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.ends-s.result ≡ (edge.0, edge.1) ]) found.1 known.ends-s.ensures.value in
+    let p2e : known.after-p.result ≡ newest_below inc (end_of inc x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below inc (end_of inc edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    let ve : known.if-incoming.value ≡ end_of (not inc) x = elim known.if-incoming.branch [
+      | inl way ↦ way.value-is ∙ ap (λ q. q.0) st ∙ sym (ap (λ i. end_of (not i) x) way.if-incoming.is)
+      | inr way ↦ way.value-is ∙ ap (λ q. q.1) st ∙ sym (ap (λ i. end_of (not i) x) way.if-incoming.is)
+    ] in
+    let r = walk_ends inc known.args.a edges inv.0 known.walk.p known.e.result known.after-p.result known.if-incoming.value
+        known.walk.out x inv.2 known.walk-test.is known.e.is found.1 p2e ve inv.3 in
+    rw known.push.ensures.value (known.e.result, r.0, r.1, r.2)
+
+pub impl-Graph-N-E-neighbors_directed-walk-smaller {𝓁} : impl-Graph-N-E-neighbors_directed-walk-smaller-goal {𝓁}
+impl-Graph-N-E-neighbors_directed-walk-smaller generics known =
+    let edges = known.args.self.now.1 in
+    let inc = known.is_incoming-incoming.result in
+    let inv = known.walk.invariant in
+    let found = walk_edge inc known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let p2e : known.after-p.result ≡ newest_below inc (end_of inc x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below inc (end_of inc edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    omega only (p2e, newest_le inc (end_of inc x) edges known.e.result, known.e.is, known.walk-test.is)
+
+pub impl-Graph-N-E-neighbors_directed-returns {𝓁} : impl-Graph-N-E-neighbors_directed-returns-goal {𝓁}
+impl-Graph-N-E-neighbors_directed-returns generics known =
+    let inv = known.walk.invariant in
+    walk_done known.is_incoming-incoming.result known.args.a known.args.self.now.1 inv.0 known.walk.p known.walk.out inv.2
+      known.walk-test.is inv.3
+    ∙ ap (λ i. ends_below i known.args.a known.args.self.now.1 (length known.args.self.now.1)) known.is_incoming-incoming.ensures.value
+
+pub impl-Graph-N-E-neighbors-returns {𝓁} : impl-Graph-N-E-neighbors-returns-goal {𝓁}
+impl-Graph-N-E-neighbors-returns generics known =
+    known.neighbors_directed.ensures.value ∙ sym (targets_are known.args.a known.args.self.now.1 (length known.args.self.now.1))
+
+pub impl-Graph-N-E-edges_directed-after-p-requires {𝓁} : impl-Graph-N-E-edges_directed-after-p-requires-goal {𝓁}
+impl-Graph-N-E-edges_directed-after-p-requires generics known =
+    let inv = known.walk.invariant in
+    (walk_at known.is_incoming-incoming.result known.args.a known.args.self.now.1 inv.0 known.walk.p known.e.result inv.2
+       known.walk-test.is known.e.is).1
+
+pub impl-Graph-N-E-edges_directed-walk-preserved {𝓁} : impl-Graph-N-E-edges_directed-walk-preserved-goal {𝓁}
+impl-Graph-N-E-edges_directed-walk-preserved generics known =
+    let edges = known.args.self.now.1 in
+    let inc = known.is_incoming-incoming.result in
+    let inv = known.walk.invariant in
+    let found = walk_edge inc known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let p2e : known.after-p.result ≡ newest_below inc (end_of inc x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below inc (end_of inc edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    let r = walk_ids inc known.args.a edges inv.0 known.walk.p known.e.result known.after-p.result known.walk.out x inv.2
+        known.walk-test.is known.e.is found.1 p2e inv.3 in
+    rw known.push.ensures.value (known.e.result, r.0, r.1, r.2)
+
+pub impl-Graph-N-E-edges_directed-walk-smaller {𝓁} : impl-Graph-N-E-edges_directed-walk-smaller-goal {𝓁}
+impl-Graph-N-E-edges_directed-walk-smaller generics known =
+    let edges = known.args.self.now.1 in
+    let inc = known.is_incoming-incoming.result in
+    let inv = known.walk.invariant in
+    let found = walk_edge inc known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let p2e : known.after-p.result ≡ newest_below inc (end_of inc x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below inc (end_of inc edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    omega only (p2e, newest_le inc (end_of inc x) edges known.e.result, known.e.is, known.walk-test.is)
+
+pub impl-Graph-N-E-edges_directed-returns {𝓁} : impl-Graph-N-E-edges_directed-returns-goal {𝓁}
+impl-Graph-N-E-edges_directed-returns generics known =
+    let inv = known.walk.invariant in
+    walk_done_ids known.is_incoming-incoming.result known.args.a known.args.self.now.1 inv.0 known.walk.p known.walk.out inv.2
+      known.walk-test.is inv.3
+    ∙ ap (λ i. ids_below i known.args.a known.args.self.now.1 (length known.args.self.now.1)) known.is_incoming-incoming.ensures.value
+
+pub impl-Graph-N-E-find_edge-ends-t-requires {𝓁} : impl-Graph-N-E-find_edge-ends-t-requires-goal {𝓁}
+impl-Graph-N-E-find_edge-ends-t-requires generics known =
+    let inv = known.walk.invariant in
+    (walk_at false known.args.a known.args.self.now.1 inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is).1
+
+pub impl-Graph-N-E-find_edge-after-p-requires {𝓁} : impl-Graph-N-E-find_edge-after-p-requires-goal {𝓁}
+impl-Graph-N-E-find_edge-after-p-requires generics known =
+    let inv = known.walk.invariant in
+    (walk_at false known.args.a known.args.self.now.1 inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is).1
+
+pub impl-Graph-N-E-find_edge-returns-then-t-b {𝓁} : impl-Graph-N-E-find_edge-returns-then-t-b-goal {𝓁}
+impl-Graph-N-E-find_edge-returns-then-t-b generics known =
+    let edges = known.args.self.now.1 in
+    let inv = known.walk.invariant in
+    let found = walk_edge false known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let st : known.ends-t.result ≡ (x.0, x.1) =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.ends-t.result ≡ (edge.0, edge.1) ]) found.1 known.ends-t.ensures.value in
+    let tb : eqb x.1 known.args.b ≡ true = grind (st, known.if-t-b.is, known.fields_of-b.is) in
+    let on = find_on known.args.a known.args.b edges inv.0 known.walk.p known.e.result x inv.1 inv.2 known.walk-test.is known.e.is
+        found.1 in
+    sym (inv.3 ∙ on ∙ ap (λ c. cond c (some known.e.result) (last_edge_below known.args.a known.args.b edges known.e.result)) tb)
+
+pub impl-Graph-N-E-find_edge-walk-preserved {𝓁} : impl-Graph-N-E-find_edge-walk-preserved-goal {𝓁}
+impl-Graph-N-E-find_edge-walk-preserved generics known =
+    let edges = known.args.self.now.1 in
+    let inv = known.walk.invariant in
+    let found = walk_edge false known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let h = walk_at false known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let st : known.ends-t.result ≡ (x.0, x.1) =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.ends-t.result ≡ (edge.0, edge.1) ]) found.1 known.ends-t.ensures.value in
+    let tb : eqb x.1 known.args.b ≡ false = grind (st, known.if-t-b.is, known.fields_of-b.is) in
+    let p2e : known.after-p.result ≡ newest_below false (end_of false x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    let on = find_on known.args.a known.args.b edges inv.0 known.walk.p known.e.result x inv.1 inv.2 known.walk-test.is known.e.is
+        found.1 in
+    (known.e.result, omega only (h.1), p2e ∙ ap (λ z. newest_below false z edges known.e.result) found.2,
+     inv.3 ∙ on ∙ ap (λ c. cond c (some known.e.result) (last_edge_below known.args.a known.args.b edges known.e.result)) tb)
+
+pub impl-Graph-N-E-find_edge-walk-smaller {𝓁} : impl-Graph-N-E-find_edge-walk-smaller-goal {𝓁}
+impl-Graph-N-E-find_edge-walk-smaller generics known =
+    let edges = known.args.self.now.1 in
+    let inv = known.walk.invariant in
+    let found = walk_edge false known.args.a edges inv.0 known.walk.p known.e.result inv.2 known.walk-test.is known.e.is in
+    let x = found.0 in
+    let p2e : known.after-p.result ≡ newest_below false (end_of false x) edges known.e.result =
+        subst (λ o. elim o [ | none ↦ ⊥ | some edge ↦ known.after-p.result ≡ newest_below false (end_of false edge) edges known.e.result ])
+          found.1 known.after-p.ensures.value in
+    omega only (p2e, newest_le false (end_of false x) edges known.e.result, known.e.is, known.walk-test.is)
+
+pub impl-Graph-N-E-find_edge-returns {𝓁} : impl-Graph-N-E-find_edge-returns-goal {𝓁}
+impl-Graph-N-E-find_edge-returns generics known =
+    let inv = known.walk.invariant in
+    sym (inv.3 ∙ last_none known.args.a known.args.b known.args.self.now.1 inv.0 (sym inv.2 ∙ known.walk-test.is))
+
+pub impl-Graph-N-E-edge_weight_mut-invariant_of-self {𝓁} : impl-Graph-N-E-edge_weight_mut-invariant_of-self-goal {𝓁}
+impl-Graph-N-E-edge_weight_mut-invariant_of-self generics known =
+    let edges = known.fields_of-self.edges in
+    let whole = known.deref_mut.result in
+    let e = known.fields_of-e.field-0 in
+    let held = known.invariant_of-self.wired in
+    elim known.match-get_mut.branch [
+      | inl way ↦
+          let one = way.in-Some.field-0 in
+          let it = subst (GetsOr (e < length whole.old) (LendsAt whole e) (IsKept whole)) way.in-Some.is
+              known.get_mut.ensures.value in
+          let here : get_elem? edges e ≡ some (one.old.0, one.old.1, one.old.2) =
+              ap (λ l. get_elem? l e) (sym known.deref_mut.ensures.before) ∙ it.1.0 in
+          let these : known.borrow-deref_mut.new ≡ set edges e (one.old.0, one.old.1, way.borrow-edge.new) =
+              grind_qf only (known.deref_mut.ensures.after, it.1.1, way.end-edge, known.deref_mut.ensures.before) in
+          record {
+            wired = subst (λ es. Kept known.fields_of-self.nodes es known.fields_of-self.out_first known.fields_of-self.out_next
+                  known.fields_of-self.in_first known.fields_of-self.in_next) (sym these)
+              (kept_agree known.fields_of-self.nodes known.fields_of-self.nodes edges
+                (set edges e (one.old.0, one.old.1, way.borrow-edge.new))
+                known.fields_of-self.out_first known.fields_of-self.out_next known.fields_of-self.in_first
+                known.fields_of-self.in_next refl
+                (set_agree edges e one.old.0 one.old.1 one.old.2 way.borrow-edge.new here) held);
+          }
+      | inr way ↦
+          let it = subst (GetsOr (e < length whole.old) (LendsAt whole e) (IsKept whole)) way.in-None.is
+              known.get_mut.ensures.value in
+          let these : known.borrow-deref_mut.new ≡ edges =
+              grind_qf only (known.deref_mut.ensures.after, it.1, known.deref_mut.ensures.before) in
+          record { wired = subst (λ es. Kept known.fields_of-self.nodes es known.fields_of-self.out_first
+              known.fields_of-self.out_next known.fields_of-self.in_first known.fields_of-self.in_next) (sym these) held; }
+    ]
